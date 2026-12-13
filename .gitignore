@@ -1,0 +1,13 @@
+/target/
+**/__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.blend1
+*.blend2
+out/
+*.png
+!docs/*.png
+blender_extension/blending_substances/lib/*.so
+blender_extension/blending_substances/lib/*.dll
+blender_extension/blending_substances/lib/*.dylib

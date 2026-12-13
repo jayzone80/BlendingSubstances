@@ -1,0 +1,749 @@
+"""Vertical-slice BlendingSubstances node classes (1:1 parity with .bsub DSL ops)."""
+
+from __future__ import annotations
+
+import bpy
+from bpy.props import (
+    BoolProperty,
+    CollectionProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    IntProperty,
+    StringProperty,
+)
+
+from .nodetree import trigger_tree_eval
+
+
+def _on_node_prop_update(self, context):
+    tree = getattr(self, "id_data", None)
+    trigger_tree_eval(tree)
+
+
+def _on_stop_update(self, context):
+    # PropertyGroup's id_data is the owning NodeTree
+    tree = getattr(self, "id_data", None)
+    trigger_tree_eval(tree)
+
+
+def _on_node_preview_change(self, context):
+    from . import preview
+
+    tree = getattr(self, "id_data", None)
+    if tree is not None:
+        preview.sync_2d_preview(tree, force=True)
+        preview._tag_redraw_areas(("NODE_EDITOR", "IMAGE_EDITOR"))
+
+
+class BSubGradStop(bpy.types.PropertyGroup):
+    pos: FloatProperty(name="Pos", default=0.0, min=0.0, max=1.0, update=_on_stop_update)
+    color: FloatVectorProperty(
+        name="Color",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.5, 0.5, 0.5),
+        update=_on_stop_update,
+    )
+
+
+class BSUB_OT_grad_add_stop(bpy.types.Operator):
+    bl_idname = "bsub.grad_add_stop"
+    bl_label = "Add Gradient Stop"
+    node_name: StringProperty()
+
+    def execute(self, context):
+        tree = getattr(context.space_data, "node_tree", None)
+        if tree is None:
+            return {"CANCELLED"}
+        node = tree.nodes.get(self.node_name)
+        if node is None:
+            return {"CANCELLED"}
+        st = node.stops.add()
+        st.pos = 0.5
+        st.color = (0.5, 0.5, 0.5)
+        trigger_tree_eval(tree)
+        return {"FINISHED"}
+
+
+class BSUB_OT_grad_remove_stop(bpy.types.Operator):
+    bl_idname = "bsub.grad_remove_stop"
+    bl_label = "Remove Gradient Stop"
+    node_name: StringProperty()
+    index: IntProperty()
+
+    def execute(self, context):
+        tree = getattr(context.space_data, "node_tree", None)
+        if tree is None:
+            return {"CANCELLED"}
+        node = tree.nodes.get(self.node_name)
+        if node is None or len(node.stops) <= 1:
+            return {"CANCELLED"}
+        node.stops.remove(self.index)
+        trigger_tree_eval(tree)
+        return {"FINISHED"}
+
+
+class BSubNodeBase(bpy.types.Node):
+    """Base class for all BlendingSubstances nodes."""
+
+    bsub_op: str = ""
+
+    var_name: StringProperty(
+        name="ID",
+        description="Primary buffer variable name in the .bsub DSL",
+        default="",
+        update=_on_node_prop_update,
+    )
+    var_name2: StringProperty(
+        name="ID 2",
+        description="Secondary buffer variable name (for 2-output nodes)",
+        default="",
+        update=_on_node_prop_update,
+    )
+
+    @classmethod
+    def poll(cls, ntree):
+        return ntree.bl_idname == "BSubNodeTree"
+
+    def draw_buttons_ext(self, context, layout):
+        tree = self.id_data
+        is_pinned = bool(tree and getattr(tree, "pinned_node_name", "") == self.name)
+        op = layout.operator(
+            "bsub.toggle_pin",
+            text="Unpin 2D View" if is_pinned else "Pin to 2D View",
+            icon="PINNED" if is_pinned else "UNPINNED",
+            depress=is_pinned,
+        )
+        op.node_name = self.name
+        layout.prop(self, "var_name", text="DSL Var")
+        if len(self.outputs) > 1:
+            layout.prop(self, "var_name2", text="DSL Var 2")
+
+
+# ---------- Generators ----------
+
+
+class BSubTileGridNode(BSubNodeBase):
+    bl_idname = "BSubTileGridNode"
+    bl_label = "Tile Grid"
+    bl_width_default = 200
+    bsub_op = "tile_grid"
+
+    rows: IntProperty(name="Rows", default=8, min=1, max=128, update=_on_node_prop_update)
+    cols: IntProperty(name="Cols", default=4, min=1, max=128, update=_on_node_prop_update)
+    stagger: FloatProperty(name="Stagger", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    gap: FloatProperty(name="Gap", default=0.035, min=0.0, max=0.5, precision=3, update=_on_node_prop_update)
+    bevel: FloatProperty(name="Bevel", default=0.05, min=0.001, max=0.5, precision=3, update=_on_node_prop_update)
+    rand_h: FloatProperty(name="Rand Height", default=0.22, min=0.0, max=1.0, update=_on_node_prop_update)
+    tilt: FloatProperty(name="Tilt", default=0.08, min=0.0, max=1.0, update=_on_node_prop_update)
+    seed: IntProperty(name="Seed", default=42, min=0, update=_on_node_prop_update)
+    preview_output: EnumProperty(
+        name="Preview",
+        items=[("0", "Height", "Preview Height output"), ("1", "ID", "Preview Brick ID output")],
+        default="0",
+        update=_on_node_preview_change,
+    )
+
+    def init(self, context):
+        self.outputs.new("BSubGraySocket", "Height")
+        self.outputs.new("BSubGraySocket", "ID")
+        self.use_custom_color = True
+        self.color = (0.18, 0.30, 0.38)
+
+    def draw_buttons(self, context, layout):
+        row = layout.row(align=True)
+        row.prop(self, "preview_output", expand=True)
+        row = layout.row(align=True)
+        row.prop(self, "rows")
+        row.prop(self, "cols")
+        layout.prop(self, "stagger")
+        layout.prop(self, "gap")
+        layout.prop(self, "bevel")
+        layout.prop(self, "rand_h")
+        layout.prop(self, "tilt")
+        layout.prop(self, "seed")
+
+
+class BSubFbmNode(BSubNodeBase):
+    bl_idname = "BSubFbmNode"
+    bl_label = "FBM Noise"
+    bl_width_default = 185
+    bsub_op = "fbm"
+
+    scale_x: FloatProperty(name="Scale X", default=8.0, min=1.0, soft_max=64.0, update=_on_node_prop_update)
+    scale_y: FloatProperty(name="Scale Y", default=8.0, min=1.0, soft_max=64.0, update=_on_node_prop_update)
+    octaves: IntProperty(name="Octaves", default=4, min=1, max=12, update=_on_node_prop_update)
+    lacunarity: FloatProperty(name="Lacunarity", default=2.0, min=1.0, max=4.0, update=_on_node_prop_update)
+    gain: FloatProperty(name="Gain", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    ridged: BoolProperty(name="Ridged", default=False, update=_on_node_prop_update)
+    seed: IntProperty(name="Seed", default=42, min=0, update=_on_node_prop_update)
+
+    def init(self, context):
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.18, 0.30, 0.38)
+
+    def draw_buttons(self, context, layout):
+        row = layout.row(align=True)
+        row.prop(self, "scale_x", text="X")
+        row.prop(self, "scale_y", text="Y")
+        layout.prop(self, "octaves")
+        layout.prop(self, "lacunarity")
+        layout.prop(self, "gain")
+        layout.prop(self, "ridged")
+        layout.prop(self, "seed")
+
+
+class BSubVoronoiNode(BSubNodeBase):
+    bl_idname = "BSubVoronoiNode"
+    bl_label = "Voronoi"
+    bl_width_default = 185
+    bsub_op = "voronoi"
+
+    scale_x: FloatProperty(name="Scale X", default=6.0, min=1.0, soft_max=64.0, update=_on_node_prop_update)
+    scale_y: FloatProperty(name="Scale Y", default=6.0, min=1.0, soft_max=64.0, update=_on_node_prop_update)
+    jitter: FloatProperty(name="Jitter", default=0.9, min=0.0, max=1.0, update=_on_node_prop_update)
+    mode: EnumProperty(
+        name="Mode",
+        items=[
+            ("f1", "F1", "Distance to nearest cell"),
+            ("f2", "F2", "Distance to 2nd nearest cell"),
+            ("f2_minus_f1", "F2 - F1", "Cracks / cell boundaries"),
+            ("edge", "Edge", "Exact perpendicular edge distance"),
+            ("id", "Cell ID", "Deterministic random value per cell"),
+        ],
+        default="f1",
+        update=_on_node_prop_update,
+    )
+    seed: IntProperty(name="Seed", default=42, min=0, update=_on_node_prop_update)
+
+    def init(self, context):
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.18, 0.30, 0.38)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "mode", text="")
+        row = layout.row(align=True)
+        row.prop(self, "scale_x", text="X")
+        row.prop(self, "scale_y", text="Y")
+        layout.prop(self, "jitter")
+        layout.prop(self, "seed")
+
+
+class BSubConstGrayNode(BSubNodeBase):
+    bl_idname = "BSubConstGrayNode"
+    bl_label = "Constant Gray"
+    bl_width_default = 160
+    bsub_op = "const_gray"
+
+    value: FloatProperty(name="Value", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+
+    def init(self, context):
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.22, 0.22, 0.22)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "value")
+
+
+class BSubConstColorNode(BSubNodeBase):
+    bl_idname = "BSubConstColorNode"
+    bl_label = "Constant Color"
+    bl_width_default = 160
+    bsub_op = "const_color"
+
+    color_val: FloatVectorProperty(
+        name="Color",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.5, 0.5, 0.5),
+        update=_on_node_prop_update,
+    )
+
+    def init(self, context):
+        self.outputs.new("BSubColorSocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.34, 0.28, 0.14)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "color_val", text="")
+
+
+# ---------- Filters & Warps ----------
+
+
+class BSubBlurNode(BSubNodeBase):
+    bl_idname = "BSubBlurNode"
+    bl_label = "Blur"
+    bl_width_default = 175
+    bsub_op = "blur"
+
+    rad: FloatProperty(name="Radius", default=2.0, min=0.0, soft_max=32.0, update=_on_node_prop_update)
+    aniso: FloatProperty(name="Aniso", default=0.0, min=0.0, max=1.0, update=_on_node_prop_update)
+    angle: FloatProperty(name="Angle", default=0.0, soft_min=-180.0, soft_max=180.0, update=_on_node_prop_update)
+
+    def init(self, context):
+        s = self.inputs.new("BSubAnySocket", "In")
+        s.show_default = False
+        self.outputs.new("BSubAnySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.24, 0.20, 0.36)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "rad")
+        layout.prop(self, "aniso")
+        if self.aniso > 0.01:
+            layout.prop(self, "angle")
+
+
+class BSubSlopeBlurNode(BSubNodeBase):
+    bl_idname = "BSubSlopeBlurNode"
+    bl_label = "Slope Blur"
+    bl_width_default = 185
+    bsub_op = "slope_blur"
+
+    strength: FloatProperty(name="Strength", default=0.02, min=0.0, soft_max=0.15, precision=3, update=_on_node_prop_update)
+    samples: IntProperty(name="Samples", default=8, min=1, max=32, update=_on_node_prop_update)
+    mode: EnumProperty(
+        name="Mode",
+        items=[
+            ("min", "Min (Chip/Erode)", "Minimum along slope — chipping & wear"),
+            ("max", "Max (Dilate)", "Maximum along slope"),
+            ("avg", "Avg (Blur)", "Average along slope"),
+        ],
+        default="min",
+        update=_on_node_prop_update,
+    )
+
+    def init(self, context):
+        s1 = self.inputs.new("BSubAnySocket", "In")
+        s1.show_default = False
+        s2 = self.inputs.new("BSubGraySocket", "Slope")
+        s2.show_default = False
+        self.outputs.new("BSubAnySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.24, 0.20, 0.36)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "mode", text="")
+        layout.prop(self, "strength")
+        layout.prop(self, "samples")
+
+
+class BSubWarpNode(BSubNodeBase):
+    bl_idname = "BSubWarpNode"
+    bl_label = "Warp"
+    bl_width_default = 175
+    bsub_op = "warp"
+
+    strength: FloatProperty(name="Strength", default=0.05, soft_min=-0.25, soft_max=0.25, precision=3, update=_on_node_prop_update)
+
+    def init(self, context):
+        s1 = self.inputs.new("BSubAnySocket", "In")
+        s1.show_default = False
+        s2 = self.inputs.new("BSubGraySocket", "Guide")
+        s2.show_default = False
+        self.outputs.new("BSubAnySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.24, 0.20, 0.36)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "strength")
+
+
+# ---------- Tone, Blends & Color ----------
+
+
+class BSubLevelsNode(BSubNodeBase):
+    bl_idname = "BSubLevelsNode"
+    bl_label = "Levels"
+    bl_width_default = 190
+    bsub_op = "levels"
+
+    in_lo: FloatProperty(name="In Min", default=0.0, min=0.0, max=1.0, update=_on_node_prop_update)
+    in_hi: FloatProperty(name="In Max", default=1.0, min=0.0, max=1.0, update=_on_node_prop_update)
+    out_lo: FloatProperty(name="Out Min", default=0.0, min=0.0, max=1.0, update=_on_node_prop_update)
+    out_hi: FloatProperty(name="Out Max", default=1.0, min=0.0, max=1.0, update=_on_node_prop_update)
+    gamma: FloatProperty(name="Gamma", default=1.0, min=0.05, soft_max=4.0, update=_on_node_prop_update)
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "In")
+        s.show_default = False
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+    def draw_buttons(self, context, layout):
+        row = layout.row(align=True)
+        row.prop(self, "in_lo", text="In")
+        row.prop(self, "in_hi", text="")
+        row = layout.row(align=True)
+        row.prop(self, "out_lo", text="Out")
+        row.prop(self, "out_hi", text="")
+        layout.prop(self, "gamma")
+
+
+class BSubHistScanNode(BSubNodeBase):
+    bl_idname = "BSubHistScanNode"
+    bl_label = "Histogram Scan"
+    bl_width_default = 180
+    bsub_op = "hist_scan"
+
+    pos: FloatProperty(name="Position", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    contrast: FloatProperty(name="Contrast", default=0.5, min=0.0, max=0.999, update=_on_node_prop_update)
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "In")
+        s.show_default = False
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "pos")
+        layout.prop(self, "contrast")
+
+
+class BSubInvertNode(BSubNodeBase):
+    bl_idname = "BSubInvertNode"
+    bl_label = "Invert"
+    bl_width_default = 140
+    bsub_op = "invert"
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "In")
+        s.show_default = False
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+
+class BSubBlendNode(BSubNodeBase):
+    bl_idname = "BSubBlendNode"
+    bl_label = "Blend"
+    bl_width_default = 185
+    bsub_op = "blend"
+
+    mode: EnumProperty(
+        name="Mode",
+        items=[
+            ("copy", "Copy", "Overwrite"),
+            ("add", "Add", "Additive"),
+            ("sub", "Subtract", "Subtractive"),
+            ("mul", "Multiply", "Multiply"),
+            ("screen", "Screen", "Screen"),
+            ("max", "Max", "Lighten / Max"),
+            ("min", "Min", "Darken / Min"),
+            ("overlay", "Overlay", "Overlay"),
+        ],
+        default="overlay",
+        update=_on_node_prop_update,
+    )
+    strength: FloatProperty(name="Opacity", default=1.0, min=0.0, max=1.0, update=_on_node_prop_update)
+
+    def init(self, context):
+        self.inputs.new("BSubAnySocket", "A")
+        self.inputs.new("BSubAnySocket", "B")
+        m = self.inputs.new("BSubGraySocket", "Mask")
+        m.show_default = False
+        self.outputs.new("BSubAnySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "mode", text="")
+        layout.prop(self, "strength")
+
+
+class BSubHeightBlendNode(BSubNodeBase):
+    bl_idname = "BSubHeightBlendNode"
+    bl_label = "Height Blend"
+    bl_width_default = 190
+    bsub_op = "height_blend"
+
+    offset: FloatProperty(name="Offset", default=0.0, min=-1.0, max=1.0, update=_on_node_prop_update)
+    contrast: FloatProperty(name="Contrast", default=0.75, min=0.0, max=0.995, update=_on_node_prop_update)
+    preview_output: EnumProperty(
+        name="Preview",
+        items=[("0", "Height", "Preview blended Height"), ("1", "Mask", "Preview top Mask")],
+        default="0",
+        update=_on_node_preview_change,
+    )
+
+    def init(self, context):
+        s1 = self.inputs.new("BSubGraySocket", "Bottom")
+        s1.show_default = False
+        s2 = self.inputs.new("BSubGraySocket", "Top")
+        s2.show_default = False
+        self.outputs.new("BSubGraySocket", "Height")
+        self.outputs.new("BSubGraySocket", "Mask")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+    def draw_buttons(self, context, layout):
+        row = layout.row(align=True)
+        row.prop(self, "preview_output", expand=True)
+        layout.prop(self, "offset")
+        layout.prop(self, "contrast")
+
+
+class BSubMixNode(BSubNodeBase):
+    bl_idname = "BSubMixNode"
+    bl_label = "Mix"
+    bl_width_default = 180
+    bsub_op = "mix"
+
+    def init(self, context):
+        self.inputs.new("BSubAnySocket", "A")
+        self.inputs.new("BSubAnySocket", "B")
+        s = self.inputs.new("BSubGraySocket", "By")
+        s.show_default = False
+        self.outputs.new("BSubAnySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.28, 0.26, 0.16)
+
+
+class BSubGradMapNode(BSubNodeBase):
+    bl_idname = "BSubGradMapNode"
+    bl_label = "Gradient Map"
+    bl_width_default = 215
+    bsub_op = "grad_map"
+
+    stops: CollectionProperty(type=BSubGradStop)
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "In")
+        s.show_default = False
+        self.outputs.new("BSubColorSocket", "Color")
+        self.use_custom_color = True
+        self.color = (0.34, 0.26, 0.14)
+        # Default 2 stops
+        s0 = self.stops.add()
+        s0.pos = 0.0
+        s0.color = (0.1, 0.1, 0.1)
+        s1 = self.stops.add()
+        s1.pos = 1.0
+        s1.color = (0.8, 0.8, 0.8)
+
+    def draw_buttons(self, context, layout):
+        for idx, st in enumerate(self.stops):
+            row = layout.row(align=True)
+            row.prop(st, "color", text="")
+            row.prop(st, "pos", text="")
+            op = row.operator("bsub.grad_remove_stop", text="", icon="X")
+            op.node_name = self.name
+            op.index = idx
+        op = layout.operator("bsub.grad_add_stop", text="Add Stop", icon="ADD")
+        op.node_name = self.name
+
+
+# ---------- PBR Analysis & Output ----------
+
+
+class BSubCurvatureNode(BSubNodeBase):
+    bl_idname = "BSubCurvatureNode"
+    bl_label = "Curvature"
+    bl_width_default = 175
+    bsub_op = "curvature"
+
+    rad: FloatProperty(name="Radius", default=2.5, min=0.5, soft_max=16.0, update=_on_node_prop_update)
+    strength: FloatProperty(name="Strength", default=1.0, min=0.0, soft_max=5.0, update=_on_node_prop_update)
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "Height")
+        s.show_default = False
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.18, 0.34, 0.24)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "rad")
+        layout.prop(self, "strength")
+
+
+class BSubHbaoNode(BSubNodeBase):
+    bl_idname = "BSubHbaoNode"
+    bl_label = "Ambient Occlusion (HBAO)"
+    bl_width_default = 195
+    bsub_op = "hbao"
+
+    rad: FloatProperty(name="Radius UV", default=0.08, min=0.005, max=0.25, precision=3, update=_on_node_prop_update)
+    strength: FloatProperty(name="Strength", default=1.2, min=0.0, soft_max=3.0, update=_on_node_prop_update)
+    dirs: IntProperty(name="Directions", default=8, min=4, max=32, update=_on_node_prop_update)
+
+    def init(self, context):
+        s = self.inputs.new("BSubGraySocket", "Height")
+        s.show_default = False
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.18, 0.34, 0.24)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "rad")
+        layout.prop(self, "strength")
+        layout.prop(self, "dirs")
+
+
+class BSubOutputNode(BSubNodeBase):
+    bl_idname = "BSubOutputNode"
+    bl_label = "PBR Output"
+    bl_width_default = 205
+    bsub_op = "out"
+
+    preview_channel: EnumProperty(
+        name="Preview Map",
+        description="Which PBR channel to display on this node and in the 2D View",
+        items=[
+            ("@sheet", "2x2 PBR Sheet", "Albedo | Normal / Height | AO"),
+            ("@albedo", "Base Color", "Linear/sRGB Base Color"),
+            ("@normal", "Normal", "Tangent-space Normal Map"),
+            ("@height", "Height", "Height / Displacement"),
+            ("@roughness", "Roughness", "Roughness Map"),
+            ("@ao", "AO", "Ambient Occlusion"),
+            ("@metallic", "Metallic", "Metallic Map"),
+            ("@orm", "ORM", "Packed R=AO G=Rough B=Metal"),
+        ],
+        default="@sheet",
+        update=_on_node_preview_change,
+    )
+
+    def init(self, context):
+        a = self.inputs.new("BSubAnySocket", "Albedo")
+        a.literal_kind = "COLOR"
+        a.default_color = (0.5, 0.5, 0.5)
+        h = self.inputs.new("BSubGraySocket", "Height")
+        h.default_value = 0.5
+        r = self.inputs.new("BSubGraySocket", "Roughness")
+        r.default_value = 0.78
+        m = self.inputs.new("BSubGraySocket", "Metallic")
+        m.default_value = 0.0
+        ao = self.inputs.new("BSubGraySocket", "AO")
+        ao.default_value = 1.0
+        self.use_custom_color = True
+        self.color = (0.42, 0.18, 0.18)
+
+    def draw_buttons(self, context, layout):
+        tree = self.id_data
+        layout.prop(self, "preview_channel", text="")
+        if tree and getattr(tree, "last_status", ""):
+            layout.label(text=tree.last_status, icon="INFO")
+
+
+# ---------- Blender 4.x / 5.x Shift+A Add Menu ----------
+
+
+def _add_node_op(layout, bl_idname: str, label: str):
+    op = layout.operator("node.add_node", text=label)
+    op.type = bl_idname
+    op.use_transform = True
+
+
+class BSUB_MT_add_generators(bpy.types.Menu):
+    bl_idname = "BSUB_MT_add_generators"
+    bl_label = "Generators"
+
+    def draw(self, context):
+        _add_node_op(self.layout, "BSubTileGridNode", "Tile Grid")
+        _add_node_op(self.layout, "BSubFbmNode", "FBM Noise")
+        _add_node_op(self.layout, "BSubVoronoiNode", "Voronoi")
+        _add_node_op(self.layout, "BSubConstGrayNode", "Constant Gray")
+        _add_node_op(self.layout, "BSubConstColorNode", "Constant Color")
+
+
+class BSUB_MT_add_filters(bpy.types.Menu):
+    bl_idname = "BSUB_MT_add_filters"
+    bl_label = "Filters & Warps"
+
+    def draw(self, context):
+        _add_node_op(self.layout, "BSubBlurNode", "Blur")
+        _add_node_op(self.layout, "BSubSlopeBlurNode", "Slope Blur")
+        _add_node_op(self.layout, "BSubWarpNode", "Warp")
+
+
+class BSUB_MT_add_tone(bpy.types.Menu):
+    bl_idname = "BSUB_MT_add_tone"
+    bl_label = "Tone & Color"
+
+    def draw(self, context):
+        _add_node_op(self.layout, "BSubLevelsNode", "Levels")
+        _add_node_op(self.layout, "BSubHistScanNode", "Histogram Scan")
+        _add_node_op(self.layout, "BSubInvertNode", "Invert")
+        _add_node_op(self.layout, "BSubBlendNode", "Blend")
+        _add_node_op(self.layout, "BSubHeightBlendNode", "Height Blend")
+        _add_node_op(self.layout, "BSubMixNode", "Mix")
+        _add_node_op(self.layout, "BSubGradMapNode", "Gradient Map")
+
+
+class BSUB_MT_add_pbr(bpy.types.Menu):
+    bl_idname = "BSUB_MT_add_pbr"
+    bl_label = "PBR & Output"
+
+    def draw(self, context):
+        _add_node_op(self.layout, "BSubCurvatureNode", "Curvature")
+        _add_node_op(self.layout, "BSubHbaoNode", "Ambient Occlusion (HBAO)")
+        _add_node_op(self.layout, "BSubOutputNode", "PBR Output")
+
+
+def draw_add_menu(self, context):
+    space = getattr(context, "space_data", None)
+    if space and getattr(space, "tree_type", "") == "BSubNodeTree":
+        self.layout.menu("BSUB_MT_add_generators")
+        self.layout.menu("BSUB_MT_add_filters")
+        self.layout.menu("BSUB_MT_add_tone")
+        self.layout.menu("BSUB_MT_add_pbr")
+
+
+OP_TO_NODE_CLASS = {
+    "const_gray": "BSubConstGrayNode",
+    "const_color": "BSubConstColorNode",
+    "tile_grid": "BSubTileGridNode",
+    "fbm": "BSubFbmNode",
+    "voronoi": "BSubVoronoiNode",
+    "blur": "BSubBlurNode",
+    "slope_blur": "BSubSlopeBlurNode",
+    "warp": "BSubWarpNode",
+    "levels": "BSubLevelsNode",
+    "hist_scan": "BSubHistScanNode",
+    "invert": "BSubInvertNode",
+    "blend": "BSubBlendNode",
+    "height_blend": "BSubHeightBlendNode",
+    "mix": "BSubMixNode",
+    "grad_map": "BSubGradMapNode",
+    "curvature": "BSubCurvatureNode",
+    "hbao": "BSubHbaoNode",
+}
+
+CLASSES = (
+    BSubGradStop,
+    BSUB_OT_grad_add_stop,
+    BSUB_OT_grad_remove_stop,
+    BSubTileGridNode,
+    BSubFbmNode,
+    BSubVoronoiNode,
+    BSubConstGrayNode,
+    BSubConstColorNode,
+    BSubBlurNode,
+    BSubSlopeBlurNode,
+    BSubWarpNode,
+    BSubLevelsNode,
+    BSubHistScanNode,
+    BSubInvertNode,
+    BSubBlendNode,
+    BSubHeightBlendNode,
+    BSubMixNode,
+    BSubGradMapNode,
+    BSubCurvatureNode,
+    BSubHbaoNode,
+    BSubOutputNode,
+    BSUB_MT_add_generators,
+    BSUB_MT_add_filters,
+    BSUB_MT_add_tone,
+    BSUB_MT_add_pbr,
+)

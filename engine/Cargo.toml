@@ -1,0 +1,16 @@
+[package]
+name = "bsub_engine"
+version = "0.1.0"
+edition = "2021"
+description = "BlendingSubstances — zero-dependency, Merkle-cached procedural PBR texture compiler"
+
+[lib]
+name = "bsub_engine"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bsub"
+path = "src/main.rs"
+
+[dependencies]
