@@ -731,7 +731,7 @@ pub struct TileSamplerParams {
     pub seed: u64,
 }
 
-/// Substance Designer-style map-driven Tile Sampler returning `(height, id)`.
+/// Map-driven periodic Tile Sampler returning `(height, id)`.
 pub fn op_tile_sampler(
     pattern: &GrayBuf,
     scale_map: Option<&GrayBuf>,
@@ -922,7 +922,7 @@ fn water_ring_layer(u: f32, v: f32, cells: i32, seed: u64, wrap: WrapMode) -> f3
     best
 }
 
-/// Substance-style multi-scale procedural Grunge generator (`smudges`, `scratches`,
+/// Multi-scale procedural Grunge generator (`smudges`, `scratches`,
 /// `water_stains`, `streaks`, `dirt`) with Balance, Contrast, and Detail controls.
 pub fn gen_grunge(
     w: usize,

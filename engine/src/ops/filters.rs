@@ -186,7 +186,7 @@ impl SlopeBlurMode {
     }
 }
 
-/// Iterative advection along the gradient of `guide` (Substance Designer Slope Blur).
+/// Iterative advection along the gradient of `guide` (Slope Blur).
 /// Precomputes an interleaved unit gradient field in parallel for fast cache-friendly advection.
 pub fn op_slope_blur(
     src: &Buf,
@@ -591,7 +591,7 @@ pub fn op_distance(
     GrayBuf { w, h, data }
 }
 
-/// Substance-style Bevel (signed Euclidean distance + smooth profile).
+/// Signed Euclidean distance Bevel with smooth profile.
 pub fn op_bevel(mask: &GrayBuf, dist: f32, smooth: f32, thresh: f32, wrap: WrapMode) -> GrayBuf {
     let w = mask.w;
     let h = mask.h;
@@ -617,7 +617,7 @@ pub fn op_bevel(mask: &GrayBuf, dist: f32, smooth: f32, thresh: f32, wrap: WrapM
     GrayBuf { w, h, data }
 }
 
-/// Substance-style Edge Detect: finds borders between distinct grayscale regions and outputs
+/// Edge Detect: finds borders between distinct grayscale regions and outputs
 /// white islands separated by black grooves of UV width `width`.
 pub fn op_edge_detect(
     src: &GrayBuf,

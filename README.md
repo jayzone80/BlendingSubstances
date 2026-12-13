@@ -1,6 +1,6 @@
 # BlendingSubstances
 
-**Substance Designer-style procedural PBR material authoring natively inside Blender — powered by a zero-dependency, Merkle-cached Rust compiler and a human- & AI-friendly `.bsub` text DSL.**
+**Node-based procedural PBR material authoring natively inside Blender — powered by a zero-dependency, Merkle-cached Rust compiler and a human- & AI-friendly `.bsub` text DSL.**
 
 ![BlendingSubstances Stylized Dungeon Showcase — 100% Procedural .bsub Materials rendered in Blender Cycles with Adaptive Subdivision](docs/images/dungeon_showcase_hero.jpg)
 
@@ -81,7 +81,7 @@ Open [`examples/dungeon_showcase.blend`](examples/dungeon_showcase.blend) in Ble
 
 ## Using with AI Agents & Blender MCP
 
-Because `.bsub` is a concise, self-contained text language, LLMs can author and iterate on complex Substance-style materials directly — **without needing to calculate node positions or manually wire dozens of Blender shader sockets.**
+Because `.bsub` is a concise, self-contained text language, LLMs can author and iterate on complex multi-layer procedural PBR materials directly — **without needing to calculate node positions or manually wire dozens of Blender shader sockets.**
 
 ### Companion Agent Skill (`skills/blending-substances/`)
 This repo includes a ready-to-use **Agent Skill** at [`skills/blending-substances/SKILL.md`](skills/blending-substances/SKILL.md) documenting the complete 37-node `.bsub` grammar, Blender MCP recipes, Cycles displacement/Contact AO setup, and PBR best practices.

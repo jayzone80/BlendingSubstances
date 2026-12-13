@@ -546,7 +546,7 @@ class BSUB_PT_panel(bpy.types.Panel):
 
 
 def draw_editor_header(self, context):
-    """Substance-style quick preview & pin controls right in the Node Editor header."""
+    """Quick preview & downstream pin controls right in the Node Editor header."""
     space = getattr(context, "space_data", None)
     if space is None or getattr(space, "tree_type", "") != "BSubNodeTree":
         return
