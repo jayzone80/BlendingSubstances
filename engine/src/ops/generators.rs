@@ -647,6 +647,7 @@ pub struct SplatterParams {
 }
 
 /// Toroidally wrapped stratified stamp scatter returning `(height, id)`.
+/// Shuffles grid cells deterministically so non-square `count` covers the entire tile evenly.
 pub fn op_splatter(
     stamp: &GrayBuf,
     mask: Option<&GrayBuf>,
@@ -657,54 +658,56 @@ pub fn op_splatter(
 ) -> (GrayBuf, GrayBuf) {
     let count = params.count.clamp(1, 10_000);
     let grid = (count as f32).sqrt().ceil() as usize;
+    let total_cells = grid * grid;
     let inv_grid = 1.0 / grid as f32;
+
+    // Deterministic Fisher-Yates shuffle over all grid cells so partial counts cover top & bottom evenly
+    let mut cells: Vec<usize> = (0..total_cells).collect();
+    for i in (1..total_cells).rev() {
+        let j = (hash_2d(i as i32, 0x5A3, params.seed) as usize) % (i + 1);
+        cells.swap(i, j);
+    }
+
     let mut instances = Vec::with_capacity(count);
+    for (idx, &cell) in cells.iter().take(count).enumerate() {
+        let gx = cell % grid;
+        let gy = cell / grid;
+        let s = params.seed.wrapping_add(idx as u64 * 17389);
+        let jx = hash_2d_f32(gx as i32, gy as i32, s);
+        let jy = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(11));
+        let cx = (gx as f32 + jx) * inv_grid;
+        let cy = (gy as f32 + jy) * inv_grid;
 
-    let mut idx = 0usize;
-    'outer: for gy in 0..grid {
-        for gx in 0..grid {
-            if idx >= count {
-                break 'outer;
+        if let Some(m) = mask {
+            let prob = m.sample_bilinear(cx, cy, wrap);
+            let roll = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(23));
+            if roll > prob {
+                continue;
             }
-            let s = params.seed.wrapping_add(idx as u64 * 17389);
-            let jx = hash_2d_f32(gx as i32, gy as i32, s);
-            let jy = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(11));
-            let cx = (gx as f32 + jx) * inv_grid;
-            let cy = (gy as f32 + jy) * inv_grid;
-
-            if let Some(m) = mask {
-                let prob = m.sample_bilinear(cx, cy, wrap);
-                let roll = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(23));
-                if roll > prob {
-                    idx += 1;
-                    continue;
-                }
-            }
-
-            let sc_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(37));
-            let rot_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(53));
-            let h_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(71));
-            let id_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(97));
-
-            let sc = params.scale_min + (params.scale_max - params.scale_min) * sc_t;
-            let sx = sc.max(0.005);
-            let sy = (sc * params.aspect.max(0.05)).max(0.005);
-            let rot = (params.rot_min + (params.rot_max - params.rot_min) * rot_t).to_radians();
-            let (sin_r, cos_r) = rot.sin_cos();
-            let h_scale = params.h_min + (params.h_max - params.h_min) * h_t;
-
-            instances.push(StampInstance {
-                cx,
-                cy,
-                sx,
-                sy,
-                cos_r,
-                sin_r,
-                h_scale,
-                id: 0.05 + 0.95 * id_t,
-            });
-            idx += 1;
         }
+
+        let sc_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(37));
+        let rot_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(53));
+        let h_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(71));
+        let id_t = hash_2d_f32(gx as i32, gy as i32, s.wrapping_add(97));
+
+        let sc = params.scale_min + (params.scale_max - params.scale_min) * sc_t;
+        let sx = sc.max(0.005);
+        let sy = (sc * params.aspect.max(0.05)).max(0.005);
+        let rot = (params.rot_min + (params.rot_max - params.rot_min) * rot_t).to_radians();
+        let (sin_r, cos_r) = rot.sin_cos();
+        let h_scale = params.h_min + (params.h_max - params.h_min) * h_t;
+
+        instances.push(StampInstance {
+            cx,
+            cy,
+            sx,
+            sy,
+            cos_r,
+            sin_r,
+            h_scale,
+            id: 0.05 + 0.95 * id_t,
+        });
     }
 
     rasterize_stamps(stamp, w, h, &instances, params.mode, wrap)
@@ -795,4 +798,501 @@ pub fn op_tile_sampler(
     }
 
     rasterize_stamps(pattern, w, h, &instances, p.mode, wrap)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GrungeStyle {
+    Smudges,
+    Scratches,
+    WaterStains,
+    Streaks,
+    Dirt,
+}
+
+impl GrungeStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "smudges" | "smudge" | "clouds" | "oily" => Some(GrungeStyle::Smudges),
+            "scratches" | "scratch" | "scuffs" => Some(GrungeStyle::Scratches),
+            "water_stains" | "water" | "moisture" | "stains" => Some(GrungeStyle::WaterStains),
+            "streaks" | "leaks" | "drips" | "rain" => Some(GrungeStyle::Streaks),
+            "dirt" | "dust" | "grime" | "pitted" => Some(GrungeStyle::Dirt),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrungeStyle::Smudges => "smudges",
+            GrungeStyle::Scratches => "scratches",
+            GrungeStyle::WaterStains => "water_stains",
+            GrungeStyle::Streaks => "streaks",
+            GrungeStyle::Dirt => "dirt",
+        }
+    }
+}
+
+#[inline]
+fn sample_fbm_inline(
+    u: f32,
+    v: f32,
+    base_px: i32,
+    base_py: i32,
+    octs: usize,
+    gain: f32,
+    ridged: bool,
+    seed: u64,
+    wrap: WrapMode,
+) -> f32 {
+    let mut amp = 1.0f32;
+    let mut sum = 0.0f32;
+    let mut norm = 0.0f32;
+    let mut px = base_px.max(1);
+    let mut py = base_py.max(1);
+    for o in 0..octs {
+        let n = sample_perlin_periodic(u, v, px, py, wrap, seed.wrapping_add(o as u64 * 997));
+        let val = if ridged {
+            let r = 1.0 - (n * 2.0 - 1.0).abs();
+            r * r
+        } else {
+            n
+        };
+        sum += val * amp;
+        norm += amp;
+        amp *= gain;
+        px = px.saturating_mul(2).max(1);
+        py = py.saturating_mul(2).max(1);
+    }
+    (sum / norm.max(1e-6)).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn apply_balance_contrast(v: f32, balance: f32, contrast: f32) -> f32 {
+    let bal = balance.clamp(0.0, 1.0);
+    let con = contrast.clamp(0.0, 1.0);
+    let bal_shift = (bal - 0.5) * 1.45;
+    let gain = 0.30 + con * 3.4;
+    ((v - 0.5 + bal_shift) * gain + 0.5).clamp(0.0, 1.0)
+}
+
+#[inline]
+fn water_ring_layer(u: f32, v: f32, cells: i32, seed: u64, wrap: WrapMode) -> f32 {
+    let px = u * cells as f32;
+    let py = v * cells as f32;
+    let cx = px.floor() as i32;
+    let cy = py.floor() as i32;
+    let mut best = 0.0f32;
+
+    for oy in -1..=1 {
+        for ox in -1..=1 {
+            let nx = cx + ox;
+            let ny = cy + oy;
+            let wx = if wrap.wrap_x() { nx.rem_euclid(cells) } else { nx };
+            let wy = if wrap.wrap_y() { ny.rem_euclid(cells) } else { ny };
+
+            let active = hash_2d_f32(wx, wy, seed.wrapping_add(77));
+            if active < 0.32 {
+                continue;
+            }
+            let jx = 0.15 + 0.70 * hash_2d_f32(wx, wy, seed);
+            let jy = 0.15 + 0.70 * hash_2d_f32(wx, wy, seed.wrapping_add(1337));
+            let dx = (nx as f32 + jx) - px;
+            let dy = (ny as f32 + jy) - py;
+            let d = (dx * dx + dy * dy).sqrt();
+
+            let r_drop = 0.20 + 0.30 * hash_2d_f32(wx, wy, seed.wrapping_add(2903));
+            let rim_w = 0.045 + 0.045 * hash_2d_f32(wx, wy, seed.wrapping_add(4111));
+            let strength = 0.55 + 0.45 * hash_2d_f32(wx, wy, seed.wrapping_add(5227));
+
+            // Mineral-deposit dried droplet ring + faint mineral film inside
+            let rim_t = (d - r_drop) / rim_w;
+            let rim = (-rim_t * rim_t).exp();
+            let inside = if d < r_drop {
+                let s = (d / r_drop).clamp(0.0, 1.0);
+                0.22 + 0.18 * s * s
+            } else {
+                0.0
+            };
+            let val = (inside + rim * 0.82).min(1.0) * strength;
+            if val > best {
+                best = val;
+            }
+        }
+    }
+    best
+}
+
+/// Substance-style multi-scale procedural Grunge generator (`smudges`, `scratches`,
+/// `water_stains`, `streaks`, `dirt`) with Balance, Contrast, and Detail controls.
+pub fn gen_grunge(
+    w: usize,
+    h: usize,
+    style: GrungeStyle,
+    scale: f32,
+    balance: f32,
+    contrast: f32,
+    detail: f32,
+    seed: u64,
+    wrap: WrapMode,
+) -> GrayBuf {
+    let sc = scale.clamp(1.0, 32.0);
+    let si = sc.round().max(1.0) as i32;
+    let bal = balance.clamp(0.0, 1.0);
+    let con = contrast.clamp(0.0, 1.0);
+    let det = detail.clamp(0.0, 1.0);
+    let inv_w = 1.0 / w as f32;
+    let inv_h = 1.0 / h as f32;
+
+    match style {
+        GrungeStyle::Smudges => GrayBuf::from_fn(w, h, |x, y| {
+            let u = (x as f32 + 0.5) * inv_w;
+            let v = (y as f32 + 0.5) * inv_h;
+            let wx = sample_fbm_inline(u, v, si, si, 3, 0.55, false, seed.wrapping_add(101), wrap)
+                - 0.5;
+            let wy = sample_fbm_inline(u, v, si, si, 3, 0.55, false, seed.wrapping_add(211), wrap)
+                - 0.5;
+            let u1 = u + wx * 0.18;
+            let v1 = v + wy * 0.18;
+            let c1 = sample_fbm_inline(
+                u1,
+                v1,
+                si.saturating_mul(2),
+                si.saturating_mul(2),
+                5,
+                0.58,
+                false,
+                seed.wrapping_add(307),
+                wrap,
+            );
+            let c2 = sample_fbm_inline(
+                u + wy * 0.11,
+                v - wx * 0.11,
+                si,
+                si.saturating_mul(3),
+                4,
+                0.55,
+                false,
+                seed.wrapping_add(409),
+                wrap,
+            );
+            let fine = sample_fbm_inline(
+                u1,
+                v1,
+                si.saturating_mul(8),
+                si.saturating_mul(8),
+                3,
+                0.52,
+                false,
+                seed.wrapping_add(521),
+                wrap,
+            );
+            let blotch = (c1 * 0.62 + c2 * 0.38) * (0.68 + 0.64 * c2);
+            let raw = (blotch * 0.90 - 0.06 + (fine - 0.5) * 0.34 * det).clamp(0.0, 1.0);
+            apply_balance_contrast(raw, bal, con)
+        }),
+
+        GrungeStyle::Scratches => {
+            // Subtle micro-dust base modulated by detail + balance
+            let dust_amt = det * 0.16 * (0.3 + 0.7 * bal);
+            let mut data = if dust_amt > 1e-4 {
+                GrayBuf::from_fn(w, h, |x, y| {
+                    let u = (x as f32 + 0.5) * inv_w;
+                    let v = (y as f32 + 0.5) * inv_h;
+                    let n = sample_fbm_inline(
+                        u,
+                        v,
+                        si.saturating_mul(6),
+                        si.saturating_mul(6),
+                        3,
+                        0.55,
+                        false,
+                        seed.wrapping_add(811),
+                        wrap,
+                    );
+                    (n * dust_amt).clamp(0.0, 1.0)
+                })
+                .data
+            } else {
+                vec![0.0f32; w * h]
+            };
+
+            let count = ((sc * 34.0) * (0.20 + bal * 1.85))
+                .round()
+                .clamp(12.0, 1800.0) as usize;
+            let len_scale = (4.0 / sc).sqrt().clamp(0.45, 1.6);
+            let wf = w as f32;
+            let hf = h as f32;
+            let max_dim = wf.max(hf);
+            let wrap_x = wrap.wrap_x();
+            let wrap_y = wrap.wrap_y();
+            let gamma = (1.45 - con * 0.95).clamp(0.42, 1.55);
+            let boost = 0.72 + con * 0.65;
+
+            for i in 0..count {
+                let ii = i as i32;
+                let s = seed.wrapping_add(i as u64 * 14983);
+                let cx = hash_2d_f32(ii, 1, s);
+                let cy = hash_2d_f32(ii, 2, s.wrapping_add(17));
+                let ang = hash_2d_f32(ii, 3, s.wrapping_add(31)) * std::f32::consts::TAU;
+                let long_roll = hash_2d_f32(ii, 4, s.wrapping_add(53));
+                let base_len = if long_roll > 0.72 {
+                    0.10 + 0.18 * hash_2d_f32(ii, 5, s.wrapping_add(71))
+                } else {
+                    0.025 + 0.085 * hash_2d_f32(ii, 5, s.wrapping_add(71))
+                };
+                let len = base_len * len_scale;
+                let (sin_a, cos_a) = ang.sin_cos();
+                let dx = cos_a * len * 0.5;
+                let dy = sin_a * len * 0.5;
+
+                // Subtle organic arc curvature perpendicular to scratch direction
+                let bend = (hash_2d_f32(ii, 6, s.wrapping_add(97)) - 0.5)
+                    * (0.28 + 0.25 * det)
+                    * len;
+                let p0x = cx - dx;
+                let p0y = cy - dy;
+                let p2x = cx + dx;
+                let p2y = cy + dy;
+                let p1x = cx - sin_a * bend;
+                let p1y = cy + cos_a * bend;
+
+                // Resolution-independent hairline width with crisp 0.7px floor
+                let width_uv = 0.00055
+                    + 0.00145
+                        * hash_2d_f32(ii, 7, s.wrapping_add(127))
+                        * (1.0 - 0.35 * det);
+                let rad_px = (width_uv * max_dim).max(0.75);
+                let amp = (0.32 + 0.68 * hash_2d_f32(ii, 8, s.wrapping_add(151))) * boost;
+                let chatter_freq = 4.0 + 10.0 * hash_2d_f32(ii, 9, s.wrapping_add(193));
+                let chatter_phase = hash_2d_f32(ii, 10, s.wrapping_add(223)) * std::f32::consts::TAU;
+
+                let steps = ((len * max_dim * 1.45).ceil() as usize).clamp(6, 140);
+                let irad = rad_px.ceil() as i32;
+                let inv_rad = 1.0 / rad_px.max(0.5);
+
+                for st in 0..=steps {
+                    let t = st as f32 / steps as f32;
+                    let omt = 1.0 - t;
+                    let su = omt * omt * p0x + 2.0 * omt * t * p1x + t * t * p2x;
+                    let sv = omt * omt * p0y + 2.0 * omt * t * p1y + t * t * p2y;
+
+                    // Smooth taper at endpoints + subtle chatter breakup
+                    let taper = (t * std::f32::consts::PI).sin().powf(0.65);
+                    let chatter = 1.0
+                        - det * 0.30 * (0.5 + 0.5 * (t * chatter_freq + chatter_phase).sin());
+                    let step_amp = amp * taper * chatter;
+                    if step_amp <= 1e-4 {
+                        continue;
+                    }
+
+                    let fx = su * wf - 0.5;
+                    let fy = sv * hf - 0.5;
+                    let ix0 = fx.round() as i32;
+                    let iy0 = fy.round() as i32;
+
+                    for oy in -irad..=irad {
+                        let py_i = iy0 + oy;
+                        if !wrap_y && (py_i < 0 || py_i >= h as i32) {
+                            continue;
+                        }
+                        let py = crate::buffer::wrap_coord(py_i, h, wrap_y);
+                        let dy_px = py_i as f32 - fy;
+                        for ox in -irad..=irad {
+                            let px_i = ix0 + ox;
+                            if !wrap_x && (px_i < 0 || px_i >= w as i32) {
+                                continue;
+                            }
+                            let dx_px = px_i as f32 - fx;
+                            let d = (dx_px * dx_px + dy_px * dy_px).sqrt() * inv_rad;
+                            if d >= 1.0 {
+                                continue;
+                            }
+                            let fall = (1.0 - d * d).powf(1.35);
+                            let val = (step_amp * fall).clamp(0.0, 1.0).powf(gamma);
+                            let px = crate::buffer::wrap_coord(px_i, w, wrap_x);
+                            let idx = py * w + px;
+                            if val > data[idx] {
+                                data[idx] = val;
+                            }
+                        }
+                    }
+                }
+            }
+
+            GrayBuf { w, h, data }
+        }
+
+        GrungeStyle::WaterStains => GrayBuf::from_fn(w, h, |x, y| {
+            let u = (x as f32 + 0.5) * inv_w;
+            let v = (y as f32 + 0.5) * inv_h;
+            let wx = sample_fbm_inline(
+                u,
+                v,
+                si.saturating_mul(2),
+                si.saturating_mul(2),
+                3,
+                0.55,
+                false,
+                seed.wrapping_add(131),
+                wrap,
+            ) - 0.5;
+            let wy = sample_fbm_inline(
+                u,
+                v,
+                si.saturating_mul(2),
+                si.saturating_mul(2),
+                3,
+                0.55,
+                false,
+                seed.wrapping_add(257),
+                wrap,
+            ) - 0.5;
+            let warp_amt = 0.045 * (0.55 + 0.75 * det);
+            let uw = u + wx * warp_amt;
+            let vw = v + wy * warp_amt;
+
+            let r1 = water_ring_layer(uw, vw, si.max(2), seed.wrapping_add(373), wrap);
+            let r2 = water_ring_layer(
+                uw + 0.37,
+                vw + 0.29,
+                si.saturating_mul(2).max(3),
+                seed.wrapping_add(619),
+                wrap,
+            );
+            let mist = sample_fbm_inline(
+                uw,
+                vw,
+                si.saturating_mul(3),
+                si.saturating_mul(3),
+                4,
+                0.55,
+                false,
+                seed.wrapping_add(907),
+                wrap,
+            );
+            let speck = sample_fbm_inline(
+                u,
+                v,
+                si.saturating_mul(10),
+                si.saturating_mul(10),
+                2,
+                0.5,
+                false,
+                seed.wrapping_add(1103),
+                wrap,
+            );
+            let rings = r1.max(r2 * 0.78);
+            let raw = (rings * 0.68 + mist * 0.32 + (speck - 0.5) * 0.24 * det).clamp(0.0, 1.0);
+            apply_balance_contrast(raw, bal, con)
+        }),
+
+        GrungeStyle::Streaks => GrayBuf::from_fn(w, h, |x, y| {
+            let u = (x as f32 + 0.5) * inv_w;
+            let v = (y as f32 + 0.5) * inv_h;
+            let sy_long = (si / 2).max(1);
+            let sx_tight = si.saturating_mul(3).max(2);
+
+            // Subtle horizontal meander so gravity drips curve organically
+            let meander = sample_fbm_inline(
+                u,
+                v,
+                si.saturating_mul(2),
+                si,
+                3,
+                0.55,
+                false,
+                seed.wrapping_add(163),
+                wrap,
+            ) - 0.5;
+            let uw = u + meander * 0.055;
+
+            let trails = sample_fbm_inline(
+                uw,
+                v,
+                sx_tight,
+                sy_long,
+                5,
+                0.58,
+                false,
+                seed.wrapping_add(317),
+                wrap,
+            );
+            let drips = sample_fbm_inline(
+                uw + 0.21,
+                v,
+                si.saturating_mul(5),
+                sy_long,
+                4,
+                0.55,
+                true,
+                seed.wrapping_add(547),
+                wrap,
+            );
+            let fine = sample_fbm_inline(
+                uw,
+                v,
+                si.saturating_mul(10),
+                si.saturating_mul(2),
+                3,
+                0.52,
+                false,
+                seed.wrapping_add(773),
+                wrap,
+            );
+            let raw = (trails * 0.54 + drips * 0.46 - 0.15 + (fine - 0.5) * 0.30 * det)
+                .clamp(0.0, 1.0);
+            apply_balance_contrast(raw, bal, con)
+        }),
+
+        GrungeStyle::Dirt => GrayBuf::from_fn(w, h, |x, y| {
+            let u = (x as f32 + 0.5) * inv_w;
+            let v = (y as f32 + 0.5) * inv_h;
+            let wx = sample_fbm_inline(u, v, si, si, 3, 0.55, false, seed.wrapping_add(199), wrap)
+                - 0.5;
+            let wy = sample_fbm_inline(u, v, si, si, 3, 0.55, false, seed.wrapping_add(331), wrap)
+                - 0.5;
+            let uw = u + wx * 0.12;
+            let vw = v + wy * 0.12;
+
+            let clumps = sample_fbm_inline(
+                uw,
+                vw,
+                si.saturating_mul(2),
+                si.saturating_mul(2),
+                5,
+                0.60,
+                false,
+                seed.wrapping_add(467),
+                wrap,
+            );
+            let cracks = sample_fbm_inline(
+                uw + 0.41,
+                vw + 0.17,
+                si.saturating_mul(4),
+                si.saturating_mul(4),
+                4,
+                0.58,
+                true,
+                seed.wrapping_add(659),
+                wrap,
+            );
+            let grit = sample_fbm_inline(
+                u,
+                v,
+                si.saturating_mul(12),
+                si.saturating_mul(12),
+                3,
+                0.58,
+                false,
+                seed.wrapping_add(941),
+                wrap,
+            );
+            // Clumped grime + sharp pitted speckles
+            let pits = if grit > 0.72 { (grit - 0.72) * 2.4 } else { 0.0 };
+            let raw = (clumps * 0.55 + (clumps * cracks) * 0.45 + (grit - 0.5) * 0.34 * det
+                + pits * 0.32 * det)
+                .clamp(0.0, 1.0);
+            apply_balance_contrast(raw, bal, con)
+        }),
+    }
 }

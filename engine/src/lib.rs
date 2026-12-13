@@ -300,6 +300,20 @@ pub fn spec_to_json(spec: &GraphSpec) -> String {
                     json_escape(mode.as_str())
                 );
             }
+            Op::Grunge {
+                style,
+                scale,
+                balance,
+                contrast,
+                detail,
+                seed,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"grunge\",\"params\":{{\"style\":{},\"scale\":{scale},\"balance\":{balance},\"contrast\":{contrast},\"detail\":{detail},\"seed\":{seed}}}",
+                    json_escape(style.as_str())
+                );
+            }
             Op::Blur {
                 src,
                 rad,
@@ -1056,6 +1070,11 @@ poly = shape polygon size=0.7,0.7 bevel=0.1 sides=6
 grad = gradient angle=45 freq=2 radial=0 wave=1
 n1 = fbm scale=4,4 oct=3 lac=2 gain=0.5
 v1 = voronoi scale=4,4 jitter=0.8 mode=edge
+g1 = grunge smudges scale=4 balance=0.5 contrast=0.5 detail=0.5 seed=11
+g2 = grunge scratches scale=4 balance=0.5 contrast=0.6 detail=0.4 seed=12
+g3 = grunge water_stains scale=3 balance=0.45 contrast=0.5 detail=0.5 seed=13
+g4 = grunge streaks scale=4 balance=0.5 contrast=0.5 detail=0.5 seed=14
+g5 = grunge dirt scale=4 balance=0.5 contrast=0.5 detail=0.5 seed=15
 
 s_h, s_id = splatter disc mask=grad count=32 scale=0.12..0.22 aspect=1 rot=0..360 h=0.6..1 mode=max
 t_h, t_id = tile_sampler poly scale_map=n1 rot_map=grad mask=grad rows=4 cols=4 stagger=0.5 scale=0.8 scale_rand=0.1 scale_map_str=0.3 rot=0 rot_rand=0.2 rot_map_str=0.5 pos_rand=0.1 h_rand=0.2 mask_thresh=0.1 mode=max
@@ -1081,7 +1100,7 @@ col = grad_map ff_id #334455@0 #aabbcc@1
 col_hsl = hsl col h=0.05 s=1.1 l=0.95
 lum = extract col_hsl ch=lum
 
-out albedo=col_hsl height=vw rough=lum metal=0 ao=dist
+out albedo=col_hsl height=vw rough=g1 metal=g2 ao=dist
 "#;
         let spec1 = parse_dsl(dsl).expect("parse full suite");
         let formatted = format_dsl(&spec1);

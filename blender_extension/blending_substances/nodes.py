@@ -234,6 +234,44 @@ class BSubVoronoiNode(BSubNodeBase):
         layout.prop(self, "seed")
 
 
+class BSubGrungeNode(BSubNodeBase):
+    bl_idname = "BSubGrungeNode"
+    bl_label = "Grunge"
+    bl_width_default = 195
+    bsub_op = "grunge"
+
+    style: EnumProperty(
+        name="Style",
+        items=[
+            ("smudges", "Smudges", "Domain-warped oily cloud smudges (gold, glass, polish)"),
+            ("scratches", "Scratches", "Curved & straight micro-scratches with dust"),
+            ("water_stains", "Water Stains", "Dried droplet rings & moisture spots"),
+            ("streaks", "Streaks", "Vertical gravity drips & rain leaks"),
+            ("dirt", "Dirt", "Clumped grime, cracks & pitted dust"),
+        ],
+        default="smudges",
+        update=_on_node_prop_update,
+    )
+    scale: FloatProperty(name="Scale", default=4.0, min=1.0, max=32.0, update=_on_node_prop_update)
+    balance: FloatProperty(name="Balance", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    contrast: FloatProperty(name="Contrast", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    detail: FloatProperty(name="Detail", default=0.5, min=0.0, max=1.0, update=_on_node_prop_update)
+    seed: IntProperty(name="Seed", default=42, min=0, update=_on_node_prop_update)
+
+    def init(self, context):
+        self.outputs.new("BSubGraySocket", "Out")
+        self.use_custom_color = True
+        self.color = (0.18, 0.30, 0.38)
+
+    def draw_buttons(self, context, layout):
+        layout.prop(self, "style", text="")
+        layout.prop(self, "scale")
+        layout.prop(self, "balance")
+        layout.prop(self, "contrast")
+        layout.prop(self, "detail")
+        layout.prop(self, "seed")
+
+
 class BSubConstGrayNode(BSubNodeBase):
     bl_idname = "BSubConstGrayNode"
     bl_label = "Constant Gray"
@@ -1203,6 +1241,7 @@ class BSUB_MT_add_generators(bpy.types.Menu):
         _add_node_op(self.layout, "BSubGradientNode", "Gradient")
         _add_node_op(self.layout, "BSubFbmNode", "FBM Noise")
         _add_node_op(self.layout, "BSubVoronoiNode", "Voronoi")
+        _add_node_op(self.layout, "BSubGrungeNode", "Grunge")
         _add_node_op(self.layout, "BSubConstGrayNode", "Constant Gray")
         _add_node_op(self.layout, "BSubConstColorNode", "Constant Color")
 
@@ -1283,6 +1322,7 @@ OP_TO_NODE_CLASS = {
     "gradient": "BSubGradientNode",
     "fbm": "BSubFbmNode",
     "voronoi": "BSubVoronoiNode",
+    "grunge": "BSubGrungeNode",
     "blur": "BSubBlurNode",
     "slope_blur": "BSubSlopeBlurNode",
     "warp": "BSubWarpNode",
@@ -1323,6 +1363,7 @@ CLASSES = (
     BSubGradientNode,
     BSubFbmNode,
     BSubVoronoiNode,
+    BSubGrungeNode,
     BSubConstGrayNode,
     BSubConstColorNode,
     BSubBlurNode,

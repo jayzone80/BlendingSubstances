@@ -19,7 +19,14 @@ def clear_material_upload_cache() -> None:
 
 
 def _set_colorspace(img: bpy.types.Image, preferred: str, fallbacks: tuple[str, ...]) -> str:
+    # CRITICAL for Blender 5.x: assigning colorspace_settings.name on a generated float image
+    # (even to the same value!) triggers IMA_SIGNAL_COLORMANAGE and wipes its pixel buffer!
+    cur = img.colorspace_settings.name
+    if cur == preferred:
+        return cur
     for cs in (preferred, *fallbacks):
+        if cur == cs:
+            return cur
         try:
             img.colorspace_settings.name = cs
             return cs
@@ -52,9 +59,9 @@ def _ensure_image(name: str, width: int, height: int, is_color: bool) -> tuple[b
     if (
         img is None
         or not img.has_data
+        or not img.is_float
         or img.size[0] != width
         or img.size[1] != height
-        or not img.is_float
     ):
         if img is not None:
             bpy.data.images.remove(img)
@@ -219,5 +226,7 @@ def ensure_linked_material(
     link_once(n_height.outputs["Color"], disp.inputs["Height"])
     link_once(disp.outputs["Displacement"], out_node.inputs["Displacement"])
 
+    # Always keep BaseColor as the active ShaderNodeTexImage so Texture/Solid view never shows Height
+    nodes.active = n_albedo
     nt.update_tag()
     return mat

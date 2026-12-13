@@ -12,8 +12,8 @@ use crate::ops::filters::{
     op_flood_fill, op_quantize, op_slope_blur, op_transform, op_vector_warp, op_warp,
 };
 use crate::ops::generators::{
-    gen_fbm, gen_gradient, gen_shape, gen_tile_grid, gen_voronoi, op_splatter, op_tile_sampler,
-    SplatterParams, TileSamplerParams,
+    gen_fbm, gen_gradient, gen_grunge, gen_shape, gen_tile_grid, gen_voronoi, op_splatter,
+    op_tile_sampler, SplatterParams, TileSamplerParams,
 };
 use crate::ops::tone::{
     op_auto_levels, op_blend, op_clamp, op_extract, op_grad_map, op_height_blend, op_hist_range,
@@ -733,6 +733,19 @@ impl GraphSession {
             } => (
                 Buf::Gray(gen_voronoi(
                     w, h, *scale_x, *scale_y, *jitter, *mode, *seed, wrap,
+                )),
+                None,
+            ),
+            Op::Grunge {
+                style,
+                scale,
+                balance,
+                contrast,
+                detail,
+                seed,
+            } => (
+                Buf::Gray(gen_grunge(
+                    w, h, *style, *scale, *balance, *contrast, *detail, *seed, wrap,
                 )),
                 None,
             ),
@@ -1523,6 +1536,22 @@ fn compute_op_hashes(
             mh.write_f32(*scale_y);
             mh.write_f32(*jitter);
             mh.write_str(mode.as_str());
+            mh.write_u64(*seed);
+        }
+        Op::Grunge {
+            style,
+            scale,
+            balance,
+            contrast,
+            detail,
+            seed,
+        } => {
+            mh.write_str("grunge");
+            mh.write_str(style.as_str());
+            mh.write_f32(*scale);
+            mh.write_f32(*balance);
+            mh.write_f32(*contrast);
+            mh.write_f32(*detail);
             mh.write_u64(*seed);
         }
         Op::Blur {

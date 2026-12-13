@@ -113,12 +113,14 @@ def _ensure_preview_image(size: int) -> bpy.types.Image:
             float_buffer=True,
         )
 
-    for cs in ("Non-Color", "Raw", "Linear Rec.709"):
-        try:
-            img.colorspace_settings.name = cs
-            break
-        except TypeError:
-            continue
+    cur_cs = img.colorspace_settings.name
+    if cur_cs not in ("Non-Color", "Raw"):
+        for cs in ("Non-Color", "Raw", "Linear Rec.709"):
+            try:
+                img.colorspace_settings.name = cs
+                break
+            except TypeError:
+                continue
     return img
 
 

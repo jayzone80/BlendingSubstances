@@ -90,7 +90,7 @@ def serialize_tree_to_dsl(tree: bpy.types.NodeTree, include_layout: bool = True)
         for sock in n.inputs:
             if sock.is_linked:
                 src_node = sock.links[0].from_node
-                if src_node in deps and src_node != n:
+                if src_node in deps and src_node != n and src_node not in deps[n]:
                     deps[n].add(src_node)
                     rdeps[src_node].append(n)
 
@@ -216,6 +216,11 @@ def serialize_tree_to_dsl(tree: bpy.types.NodeTree, include_layout: bool = True)
             rhs = (
                 f"voronoi scale={_fmt(n.scale_x)},{_fmt(n.scale_y)} "
                 f"jitter={_fmt(n.jitter)} mode={n.mode} seed={n.seed}"
+            )
+        elif op == "grunge":
+            rhs = (
+                f"grunge {n.style} scale={_fmt(n.scale)} balance={_fmt(n.balance)} "
+                f"contrast={_fmt(n.contrast)} detail={_fmt(n.detail)} seed={n.seed}"
             )
         elif op == "blur":
             src = buf_for_socket(n.inputs["In"])
@@ -505,7 +510,11 @@ def apply_dsl_to_tree(
 
     set_sync_locked(True)
     try:
-        tree.material_name = ast["name"]
+        mat_name = ast["name"]
+        tree.material_name = mat_name
+        # Mirror graph name to the imported material name when using a fresh/default tree
+        if tree.name.startswith("BlendingSubstances") or not existing_coords:
+            tree.name = mat_name
         res_str = str(ast["res"])
         if res_str in ("128", "256", "512", "1024", "2048"):
             tree.preview_res = res_str
@@ -631,6 +640,13 @@ def apply_dsl_to_tree(
                 n.scale_y = float(p["scale_y"])
                 n.jitter = float(p["jitter"])
                 n.mode = p["mode"]
+                n.seed = int(p["seed"])
+            elif op == "grunge":
+                n.style = p["style"]
+                n.scale = float(p["scale"])
+                n.balance = float(p["balance"])
+                n.contrast = float(p["contrast"])
+                n.detail = float(p["detail"])
                 n.seed = int(p["seed"])
             elif op == "blur":
                 n.rad = float(p["rad"])

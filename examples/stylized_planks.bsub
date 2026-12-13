@@ -1,0 +1,88 @@
+bsub stylized_planks res=512 tile=2,2 depth=0.06 wrap=xy normal=gl seed=108
+
+# Plank grid + organic edge noise (change rows/cols/stagger here — nails & grain follow automatically!)
+planks, plank_id = tile_grid rows=8 cols=1 stagger=0.5 gap=0.005 bevel=0.009 rand_h=0.12 tilt=0.035 seed=1117
+edge_noise = fbm scale=4,16 oct=4 lac=2 gain=0.55 ridge=0 seed=11
+planks_hewn = slope_blur planks by=edge_noise str=0.003 samples=6 mode=min
+
+# Dark sub-floor bed beneath gaps
+grain_fine = fbm scale=3,52 oct=3 lac=2 gain=0.5 ridge=0 seed=44
+gap_bed = levels grain_fine in=0.2..0.8 out=0.02..0.07 gamma=1
+h_base, plank_mask = height_blend gap_bed planks_hewn offset=0 contrast=0.88
+
+# Auto-anchored old forged iron nails at both ends of every plank (derived from planks seams!)
+gaps = levels planks in=0..0.05 out=1..0 gamma=1
+gaps_sx = transform gaps off=0.018,0
+horiz_gaps = blend gaps gaps_sx mode=mul str=1
+vert_seams = blend gaps horiz_gaps mode=sub str=1
+nail_x_l = transform vert_seams off=0.026,0
+nail_x_r = transform vert_seams off=-0.026,0
+nail_x = blend nail_x_l nail_x_r mode=max str=1
+nail_y_t = transform horiz_gaps off=0,0.032
+nail_y_b = transform horiz_gaps off=0,-0.032
+nail_y = blend nail_y_t nail_y_b mode=max str=1
+nail_dots = blend nail_x nail_y mode=mul str=1
+nail_dome_raw = distance nail_dots thresh=0.35 max=0.0045 inside=0
+nail_halo = distance nail_dots thresh=0.35 max=0.015 inside=0
+nail_head = warp nail_dome_raw by=edge_noise str=0.0022
+nail_cap = levels nail_head in=0.18..0.95 out=0..1 gamma=0.6
+nail_mask = hist_scan nail_head pos=0.58 contrast=0.90
+
+# Twirly wood knots scattered safely inside plank interiors
+plank_inner = distance planks thresh=0.35 max=0.025 inside=1
+knot_stamp = shape paraboloid size=0.85,0.85 pos=0.5,0.5 bevel=0.2 rot=0 curve=0 sides=6
+knots_raw, knot_id = splatter knot_stamp count=18 scale=0.055..0.11 aspect=0.42 rot=-8..8 h=0.7..1 mode=max seed=55 mask=plank_inner
+knots = blend knots_raw plank_inner mode=mul str=1
+knot_field = blur knots rad=7 aniso=0 angle=0
+knot_core = levels knots in=0.25..0.9 out=0..1 gamma=1.4
+
+# Flowing wood grain warped around knots & offset per plank
+flow_warp = fbm scale=3,4 oct=3 lac=2 gain=0.5 ridge=0 seed=22
+grain_broad = fbm scale=2,20 oct=4 lac=2 gain=0.55 ridge=0 seed=33
+grain_wavy = warp grain_broad by=flow_warp str=0.042
+grain_broad_off = dir_warp grain_wavy by=plank_id str=0.55 angle=0
+grain_fine_off = dir_warp grain_fine by=plank_id str=0.55 angle=0
+grain_swirled = warp grain_broad_off by=knot_field str=0.075
+grain_fine_swirl = warp grain_fine_off by=knot_field str=0.045
+grain_norm = auto_levels grain_swirled
+grain_with_knots = blend grain_norm knot_core mode=sub str=0.55
+grain_bands = quantize grain_with_knots steps=7 smooth=0.34
+grain_mix = blend grain_bands grain_fine_swirl mode=overlay str=0.38
+grain_height = levels grain_mix in=0.12..0.88 out=0.26..0.72 gamma=1
+
+# Final height: wood relief + knot dip + hammer dimples + raised forged nails
+h_grained = blend h_base grain_height mode=overlay str=0.3
+h_wood = blend h_grained knot_core mode=sub str=0.07
+h_dimpled = blend h_wood nail_halo mode=sub str=0.032
+height = blend h_dimpled nail_cap mode=add str=0.11
+
+# Curvature (wood only for subtle warm edge wear) & AO (full height including nails)
+curv = curvature h_wood rad=2.2 str=1.05
+edge_wear = hist_scan curv pos=0.40 contrast=0.68
+ao = hbao height rad=0.045 str=1.15 dirs=8
+
+# Warm stylized wood albedo with subtle edge highlights + dark iron tannin stain + forged nails
+plank_base = grad_map plank_id #5e371f@0 #7d4c2b@0.35 #9c6238@0.7 #b87c4c@1
+grain_tint = grad_map grain_mix #2b160b@0 #6e4122@0.38 #ad7142@0.75 #d6a46f@1
+wood_col = blend plank_base grain_tint mode=overlay str=0.68
+wood_knotted = blend wood_col #241107 mode=copy str=0.72 mask=knot_core
+wood_worn = blend wood_knotted #b87e4d mode=copy str=0.16 mask=edge_wear
+wood_stained = blend wood_worn #2b170c mode=copy str=0.45 mask=nail_halo
+wood_final = hsl wood_stained h=0 s=1.04 l=1.01
+nail_col = grad_map edge_noise #221c19@0 #3c3029@0.55 #69422b@1
+wood_nailed = mix wood_final nail_col by=nail_mask
+albedo = mix #1c120c wood_nailed by=plank_mask
+
+# Roughness & Metallic (satin wood + grunge patina breakup + aged wrought-iron nails)
+wood_grunge = grunge smudges scale=3 balance=0.48 contrast=0.48 detail=0.55 seed=88
+wood_rough_raw = invert grain_mix
+wood_rough_base = levels wood_rough_raw in=0.1..0.9 out=0.42..0.72 gamma=1
+wood_rough = blend wood_rough_base wood_grunge mode=overlay str=0.38
+wood_rough_knot = blend wood_rough 0.82 mode=copy str=0.6 mask=knot_core
+wood_rough_worn = blend wood_rough_knot 0.40 mode=copy str=0.22 mask=edge_wear
+nail_rough = levels edge_noise in=0.15..0.85 out=0.36..0.60 gamma=1
+rough_nailed = mix wood_rough_worn nail_rough by=nail_mask
+rough = mix 0.94 rough_nailed by=plank_mask
+metal = levels nail_mask in=0..1 out=0..0.78 gamma=1
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao

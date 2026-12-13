@@ -211,6 +211,69 @@ class BSUB_OT_preview_active(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BSUB_OT_duplicate_variation(bpy.types.Operator):
+    """Duplicate this graph as an independent material variation (new name, fresh linked material, +1 seed)."""
+
+    bl_idname = "bsub.duplicate_variation"
+    bl_label = "Duplicate Variation"
+    bl_description = "Duplicate the active graph into a new independent variation with its own material and textures"
+    bl_options = {"REGISTER", "UNDO"}
+
+    bump_seed: BoolProperty(name="Increment Seed", default=True)
+
+    def execute(self, context):
+        space = getattr(context, "space_data", None)
+        src_tree = getattr(space, "node_tree", None) if space else None
+        if src_tree is None or src_tree.bl_idname != "BSubNodeTree":
+            self.report({"ERROR"}, "Open a BlendingSubstances node tree first")
+            return {"CANCELLED"}
+
+        dsl = serialize_tree_to_dsl(src_tree, include_layout=True)
+        base = src_tree.material_name or src_tree.name or "material"
+        # Pick unique variation name: base_v2, base_v3, ...
+        idx = 2
+        while True:
+            cand = f"{base}_v{idx}"
+            if cand not in bpy.data.node_groups and cand not in bpy.data.materials:
+                break
+            idx += 1
+
+        new_tree = bpy.data.node_groups.new(name=cand, type="BSubNodeTree")
+        new_tree.preview_res = src_tree.preview_res
+        new_tree.export_res = src_tree.export_res
+        new_tree.thumb_mode = src_tree.thumb_mode
+        new_tree.thumb_size = src_tree.thumb_size
+        new_tree.dsl_filepath = ""  # Detach from original file so tweaks don't overwrite it
+        new_tree.linked_material = None
+
+        # Rewrite header name (and optionally bump seed) before applying
+        lines = dsl.splitlines()
+        if lines and lines[0].startswith("bsub "):
+            parts = lines[0].split()
+            if len(parts) >= 2:
+                parts[1] = cand
+            if self.bump_seed:
+                new_seed = int(src_tree.seed) + idx - 1
+                parts = [f"seed={new_seed}" if p.startswith("seed=") else p for p in parts]
+            lines[0] = " ".join(parts)
+        var_dsl = "\n".join(lines) + "\n"
+
+        if space and getattr(space, "tree_type", "") == "BSubNodeTree":
+            space.node_tree = new_tree
+
+        try:
+            stats, mat = apply_dsl_to_tree(new_tree, var_dsl)
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+
+        self.report(
+            {"INFO"},
+            f"Created variation '{cand}' -> material '{mat.name}' ({stats.elapsed_ms:.1f} ms)",
+        )
+        return {"FINISHED"}
+
+
 class BSUB_OT_new_graph(bpy.types.Operator):
     bl_idname = "bsub.new_graph"
     bl_label = "New Graph"
@@ -440,7 +503,9 @@ class BSUB_PT_panel(bpy.types.Panel):
 
         # Graph settings
         col = layout.column(align=True)
-        col.prop(tree, "material_name")
+        row = col.row(align=True)
+        row.prop(tree, "material_name", text="Name")
+        row.operator("bsub.duplicate_variation", text="", icon="DUPLICATE")
         col.prop(tree, "preview_res")
         col.prop(tree, "auto_compile")
         row = col.row(align=True)
@@ -508,6 +573,7 @@ CLASSES = (
     BSUB_OT_toggle_pin,
     BSUB_OT_unpin,
     BSUB_OT_preview_active,
+    BSUB_OT_duplicate_variation,
     BSUB_OT_new_graph,
     BSUB_OT_import_file,
     BSUB_OT_export_file,

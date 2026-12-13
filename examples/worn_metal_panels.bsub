@@ -1,0 +1,69 @@
+bsub worn_metal_panels res=512 tile=2,2 depth=0.055 wrap=xy normal=gl seed=303
+
+# Staggered machined steel hull plates + per-panel ID
+panels, panel_id = tile_grid rows=3 cols=2 stagger=0.5 gap=0.009 bevel=0.013 rand_h=0.04 tilt=0.0
+
+# Recessed dark steel substructure beneath panel seams
+seam_noise       = fbm scale=16,16 oct=3 lac=2 gain=0.5 seed=12
+seam_bed         = levels seam_noise in=0.1..0.9 out=0.08..0.16
+panel_h, panel_mask = height_blend seam_bed panels offset=0.0 contrast=0.92
+
+# Symmetrical machined hex bolts seated inside panel perimeters via Tile Sampler
+panel_inner      = distance panels thresh=0.45 max=0.025 inside=1
+bolt_shape       = shape polygon size=0.46,0.69 bevel=0.15 sides=6
+bolts_raw, bolt_id = tile_sampler bolt_shape mask=panel_inner rows=6 cols=4 stagger=0.0 scale=0.18 scale_rand=0.0 pos_rand=0.0 rot=15 rot_rand=0.15 h_rand=0.04 mask_thresh=0.6 mode=max seed=44
+bolts_mask       = hist_scan bolts_raw pos=0.80 contrast=0.94
+bolts_h          = levels bolts_raw in=0.0..1.0 out=0.0..0.96
+h_with_bolts     = blend panel_h bolts_h mode=max str=1.0
+
+# Directional brushed steel grain + multi-style Grunge (smudges, micro-scratches, leak streaks)
+brush_raw        = fbm scale=16,42 oct=4 lac=2 gain=0.58 seed=21
+brushed_base     = blur brush_raw rad=12.0 aniso=1.0 angle=0
+brushed          = dir_warp brushed_base by=panel_id str=0.4 angle=0
+metal_smudges    = grunge smudges scale=3 balance=0.52 contrast=0.48 detail=0.60 seed=31
+metal_scratches  = grunge scratches scale=5 balance=0.42 contrast=0.68 detail=0.30 seed=79
+leak_streaks     = grunge streaks scale=4 balance=0.45 contrast=0.55 detail=0.50 seed=93
+chip_breakup     = fbm scale=14,14 oct=4 lac=2 gain=0.60 seed=57
+
+# Fine brushed relief + etched hairline micro-scratches in height
+h_brushed        = blend h_with_bolts brushed mode=overlay str=0.08
+height           = blend h_brushed metal_scratches mode=sub str=0.025
+
+# Polished shiny steel chamfers along panel bevels and bolt edges
+curv             = curvature height rad=2.4 str=1.45
+curv_edges       = hist_scan curv pos=0.33 contrast=0.80
+edge_broken      = blend curv_edges chip_breakup mode=mul str=1.0
+polished_edges   = hist_scan edge_broken pos=0.62 contrast=0.84
+bright_steel_mask = blend polished_edges bolts_mask mode=max str=1.0
+
+# Ambient occlusion + oily gravity-streaked grime nestled in seams & around bolts
+ao               = hbao height rad=0.055 str=1.25 dirs=8
+ao_inv           = invert ao
+grime_streak     = dir_warp ao_inv by=leak_streaks str=0.032 angle=90
+grime_raw        = blend grime_streak metal_smudges mode=mul str=1.0
+grime_mask       = hist_scan grime_raw pos=0.70 contrast=0.72
+
+# True machined titanium/gunmetal steel albedo with oily smudges & bright micro-scratches
+plate_tint       = grad_map panel_id #6c7a86@0.0 #7e8d99@0.45 #909fab@0.8 #a4b2bd@1.0
+plate_brushed    = blend plate_tint brushed mode=overlay str=0.30
+plate_smudged    = blend plate_brushed metal_smudges mode=soft_light str=0.28
+plate_scratched  = blend plate_smudged #d8e1e8 mode=copy str=0.42 mask=metal_scratches
+plate_grimy      = blend plate_scratched #2b211a mode=copy str=0.65 mask=grime_mask
+chrome_col       = grad_map brushed #aeb8c0@0.0 #cfd8df@0.6 #e6edf2@1.0
+panel_albedo     = mix plate_grimy chrome_col by=bright_steel_mask
+albedo           = mix #262b30 panel_albedo by=panel_mask
+
+# True full Metallic plates (0.90..0.98) — only oily grime drops metallic down to 0.25!
+metal_clean      = mix 0.90 0.98 by=bright_steel_mask
+metal_grimy      = mix metal_clean 0.25 by=grime_mask
+metal            = mix 0.80 metal_grimy by=panel_mask
+
+# Rich Grunge-driven metallic Roughness: brushed sheen + oily smudges + glossy scratches + matte grime
+plate_rough_base = levels brushed in=0.15..0.85 out=0.19..0.34
+plate_rough_smud = blend plate_rough_base metal_smudges mode=overlay str=0.46
+plate_rough_scr  = blend plate_rough_smud 0.14 mode=copy str=0.55 mask=metal_scratches
+plate_rough_edge = blend plate_rough_scr 0.14 mode=copy str=0.75 mask=bright_steel_mask
+panel_rough      = blend plate_rough_edge 0.78 mode=copy str=0.75 mask=grime_mask
+rough            = mix 0.55 panel_rough by=panel_mask
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao

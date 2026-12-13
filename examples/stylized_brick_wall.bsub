@@ -1,35 +1,30 @@
-bsub stylized_brick_wall res=512 tile=2,2 depth=0.10 wrap=xy normal=gl seed=42
+bsub stylized_brick_wall res=512 tile=2,2 depth=0.1 wrap=xy normal=gl seed=42
 
-# Base staggered bricks + per-brick ID
-bricks, brick_id = tile_grid rows=8 cols=4 stagger=0.5 gap=0.012 bevel=0.018 rand_h=0.18 tilt=0.07
+bricks, brick_id = tile_grid rows=8 cols=3 stagger=0.5 gap=0.005 bevel=0.01 rand_h=0.18 tilt=0.07 seed=1051
+chip_noise = fbm scale=7,7 oct=4 lac=2 gain=0.55 ridge=0 seed=2060
+fine_grain = fbm scale=22,22 oct=3 lac=2 gain=0.5 ridge=0 seed=3069
+mortar_noise = fbm scale=14,14 oct=3 lac=2 gain=0.5 ridge=0 seed=5087
+wall_dirt = grunge dirt scale=4 balance=0.48 contrast=0.50 detail=0.60 seed=409
+rain_streaks = grunge streaks scale=3 balance=0.46 contrast=0.46 detail=0.45 seed=419
 
-# Organic hand-sculpted brick edge chipping and fine clay grain
-chip_noise       = fbm scale=7,7 oct=4 lac=2 gain=0.55
-fine_grain       = fbm scale=22,22 oct=3 lac=2 gain=0.5
-chipped          = slope_blur bricks by=chip_noise str=0.008 samples=8 mode=min
+brick_col = grad_map brick_id #5c261c@0 #7f3626@0.35 #a34d34@0.72 #c06a45@1
+chipped = slope_blur bricks by=chip_noise str=0.006 samples=8 mode=min
+mortar = levels mortar_noise in=0.2..0.8 out=0.08..0.22 gamma=1
+mortar_col = grad_map mortar_noise #4a4641@0 #726c64@1
+brick_var = blend brick_col fine_grain mode=overlay str=0.18
+height_base, brick_mask = height_blend mortar chipped offset=0 contrast=0.82
+height = blend height_base fine_grain mode=overlay str=0.12
 
-# Recessed rough mortar bed
-mortar_noise     = fbm scale=14,14 oct=3 lac=2 gain=0.5
-mortar           = levels mortar_noise in=0.2..0.8 out=0.08..0.22
+# Grunge-modulated clay roughness (dusty matte patches + subtle rain-streak weathering)
+brick_rough_base = levels fine_grain in=0.2..0.8 out=0.54..0.78 gamma=1
+wall_grunge = blend wall_dirt rain_streaks mode=overlay str=0.45
+brick_rough = blend brick_rough_base wall_grunge mode=overlay str=0.42
+rough = mix 0.92 brick_rough by=brick_mask
 
-# Combine bricks and mortar with clean height mask
-height_base, brick_mask = height_blend mortar chipped offset=0.0 contrast=0.82
-height           = blend height_base fine_grain mode=overlay str=0.12
+curv = curvature height rad=2.5 str=1
+ao = hbao height rad=0.06 str=1.2 dirs=8
+edge_wear = hist_scan curv pos=0.3 contrast=0.72
+brick_worn = blend brick_var #c98e6b mode=copy str=0.45 mask=edge_wear
+albedo = mix mortar_col brick_worn by=brick_mask
 
-# Derive crisp convex edge highlights and ambient occlusion
-curv             = curvature height rad=2.5 str=1.3
-edge_wear        = hist_scan curv pos=0.34 contrast=0.82
-ao               = hbao height rad=0.06 str=1.2 dirs=8
-
-# Rich stylized terracotta brick palette with worn edges + warm grey mortar
-brick_col        = grad_map brick_id #5c261c@0.0 #7f3626@0.35 #a34d34@0.72 #c06a45@1.0
-brick_var        = blend brick_col fine_grain mode=overlay str=0.18
-brick_worn       = mix brick_var #d9a07e by=edge_wear
-mortar_col       = grad_map mortar_noise #4a4641@0.0 #726c64@1.0
-albedo           = mix mortar_col brick_worn by=brick_mask
-
-# Roughness variation (matte mortar, slightly satin clay bricks)
-brick_rough      = levels fine_grain in=0.2..0.8 out=0.58..0.78
-rough            = mix 0.92 brick_rough by=brick_mask
-
-out albedo=albedo height=height rough=rough metal=0.0 ao=ao
+out albedo=albedo height=height rough=rough metal=0 ao=ao

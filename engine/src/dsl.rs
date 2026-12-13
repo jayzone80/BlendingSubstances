@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::buffer::{format_hex_linear, parse_hex_linear, NormalConvention, WrapMode};
 use crate::ops::filters::{FloodFillMode, SlopeBlurMode};
-use crate::ops::generators::{ShapeKind, StampMode, VoronoiMode};
+use crate::ops::generators::{GrungeStyle, ShapeKind, StampMode, VoronoiMode};
 use crate::ops::tone::{BlendMode, ExtractChannel};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +112,14 @@ pub enum Op {
         scale_y: f32,
         jitter: f32,
         mode: VoronoiMode,
+        seed: u64,
+    },
+    Grunge {
+        style: GrungeStyle,
+        scale: f32,
+        balance: f32,
+        contrast: f32,
+        detail: f32,
         seed: u64,
     },
     Blur {
@@ -837,6 +845,40 @@ pub fn parse_dsl(src: &str) -> Result<GraphSpec, String> {
                     scale_y,
                     jitter,
                     mode,
+                    seed,
+                }
+            }
+            "grunge" => {
+                let mut style = GrungeStyle::Smudges;
+                let mut scale = 4.0f32;
+                let mut balance = 0.5f32;
+                let mut contrast = 0.5f32;
+                let mut detail = 0.5f32;
+                let mut seed = default_seed;
+                if let Some(p) = pos.first() {
+                    style = GrungeStyle::parse(p)
+                        .ok_or_else(|| format!("{ctx}: invalid grunge style '{p}'"))?;
+                }
+                for (k, v) in kv {
+                    match k {
+                        "style" | "type" | "mode" => {
+                            style = GrungeStyle::parse(v)
+                                .ok_or_else(|| format!("{ctx}: invalid grunge style '{v}'"))?;
+                        }
+                        "scale" => scale = parse_f32(v, &ctx)?.clamp(1.0, 32.0),
+                        "balance" | "bal" => balance = parse_f32(v, &ctx)?.clamp(0.0, 1.0),
+                        "contrast" | "con" => contrast = parse_f32(v, &ctx)?.clamp(0.0, 1.0),
+                        "detail" | "det" => detail = parse_f32(v, &ctx)?.clamp(0.0, 1.0),
+                        "seed" => seed = parse_u64(v, &ctx)?,
+                        _ => return Err(format!("{ctx}: unknown grunge arg '{k}'")),
+                    }
+                }
+                Op::Grunge {
+                    style,
+                    scale,
+                    balance,
+                    contrast,
+                    detail,
                     seed,
                 }
             }
@@ -1628,6 +1670,21 @@ pub fn format_dsl(spec: &GraphSpec) -> String {
                 fmt_f32(*scale_y),
                 fmt_f32(*jitter),
                 mode.as_str()
+            ),
+            Op::Grunge {
+                style,
+                scale,
+                balance,
+                contrast,
+                detail,
+                seed,
+            } => format!(
+                "grunge {} scale={} balance={} contrast={} detail={} seed={seed}",
+                style.as_str(),
+                fmt_f32(*scale),
+                fmt_f32(*balance),
+                fmt_f32(*contrast),
+                fmt_f32(*detail)
             ),
             Op::Blur {
                 src,

@@ -91,6 +91,24 @@ def _on_tree_prop_update(self, context):
     trigger_tree_eval(self)
 
 
+def _on_material_name_update(self, context):
+    if _SYNC_LOCK:
+        return
+    new_name = (self.material_name or "").strip()
+    if not new_name:
+        return
+    # Mirror graph name and linked material name cleanly
+    if self.name != new_name:
+        self.name = new_name
+    if self.linked_material is not None and self.linked_material.name != new_name:
+        self.linked_material.name = new_name
+    if self.dsl_text is not None:
+        want_txt = f"{new_name}.bsub"
+        if self.dsl_text.name != want_txt:
+            self.dsl_text.name = want_txt
+    trigger_tree_eval(self)
+
+
 def _on_preview_prop_update(self, context):
     from . import preview
 
@@ -113,9 +131,9 @@ class BSubNodeTree(bpy.types.NodeTree):
 
     material_name: StringProperty(
         name="Material Name",
-        description="Name in the .bsub header and linked Blender material",
-        default="stylized_brick_wall",
-        update=_on_tree_prop_update,
+        description="Mirrored graph & linked Blender material name (editing renames both)",
+        default="material",
+        update=_on_material_name_update,
     )
     preview_res: EnumProperty(
         name="Preview Res",
