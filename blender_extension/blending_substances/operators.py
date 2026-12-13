@@ -211,34 +211,25 @@ class BSUB_OT_preview_active(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class BSUB_OT_load_demo_brick(bpy.types.Operator):
-    bl_idname = "bsub.load_demo_brick"
-    bl_label = "Load Stylized Brick Wall"
-    bl_description = "Load the bundled examples/stylized_brick_wall.bsub vertical slice"
+class BSUB_OT_new_graph(bpy.types.Operator):
+    bl_idname = "bsub.new_graph"
+    bl_label = "New Graph"
+    bl_description = "Create a blank BlendingSubstances graph with a PBR Output node"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        demo = (
-            Path(__file__).resolve().parent.parent.parent
-            / "examples"
-            / "stylized_brick_wall.bsub"
-        )
-        if not demo.is_file():
-            self.report({"ERROR"}, f"Demo file not found: {demo}")
-            return {"CANCELLED"}
-        tree = _get_or_create_tree(context)
-        tree.dsl_filepath = str(demo)
-        try:
-            stats, _ = apply_dsl_to_tree(tree, demo.read_text(encoding="utf-8"))
-            self.report(
-                {"INFO"},
-                f"Loaded Stylized Brick Wall ({stats.width}px, {stats.elapsed_ms:.1f} ms)",
-            )
-            return {"FINISHED"}
-        except Exception as exc:
-            tree.last_error = str(exc)
-            self.report({"ERROR"}, str(exc))
-            return {"CANCELLED"}
+        tree = bpy.data.node_groups.new(name="BlendingSubstances", type="BSubNodeTree")
+        space = getattr(context, "space_data", None)
+        if space and getattr(space, "tree_type", "") == "BSubNodeTree":
+            space.node_tree = tree
+        out_n = tree.nodes.new("BSubOutputNode")
+        out_n.name = "out"
+        out_n.label = "PBR Output"
+        out_n.location = (400.0, 0.0)
+        tree.nodes.active = out_n
+        sync_from_tree_and_eval(tree)
+        self.report({"INFO"}, f"Created new graph '{tree.name}'")
+        return {"FINISHED"}
 
 
 class BSUB_OT_import_file(bpy.types.Operator, ImportHelper):
@@ -411,7 +402,7 @@ class BSUB_PT_panel(bpy.types.Panel):
 
         if tree is None:
             layout.label(text="Create or load a graph:")
-            layout.operator("bsub.load_demo_brick", icon="BRUSH_DATA")
+            layout.operator("bsub.new_graph", icon="ADD")
             layout.operator("bsub.import_file", icon="FILEBROWSER")
             return
 
@@ -432,8 +423,6 @@ class BSUB_PT_panel(bpy.types.Panel):
             depress=is_pinned,
         )
         op.node_name = target.name if (is_pinned and target) else ""
-
-        layout.operator("bsub.load_demo_brick", icon="MESH_GRID")
 
         # Preview controls
         prev_box = layout.box()
@@ -519,7 +508,7 @@ CLASSES = (
     BSUB_OT_toggle_pin,
     BSUB_OT_unpin,
     BSUB_OT_preview_active,
-    BSUB_OT_load_demo_brick,
+    BSUB_OT_new_graph,
     BSUB_OT_import_file,
     BSUB_OT_export_file,
     BSUB_OT_export_pbr,

@@ -7,10 +7,17 @@ use crate::buffer::{
     WrapMode,
 };
 use crate::dsl::{GraphSpec, Op, ValRef};
-use crate::ops::filters::{op_blur_color, op_blur_gray, op_slope_blur, op_warp};
-use crate::ops::generators::{gen_fbm, gen_tile_grid, gen_voronoi};
+use crate::ops::filters::{
+    op_bevel, op_blur_color, op_blur_gray, op_dir_warp, op_distance, op_edge_detect,
+    op_flood_fill, op_quantize, op_slope_blur, op_transform, op_vector_warp, op_warp,
+};
+use crate::ops::generators::{
+    gen_fbm, gen_gradient, gen_shape, gen_tile_grid, gen_voronoi, op_splatter, op_tile_sampler,
+    SplatterParams, TileSamplerParams,
+};
 use crate::ops::tone::{
-    op_blend, op_grad_map, op_height_blend, op_hist_scan, op_invert, op_levels, op_mix,
+    op_auto_levels, op_blend, op_clamp, op_extract, op_grad_map, op_height_blend, op_hist_range,
+    op_hist_scan, op_hsl, op_invert, op_levels, op_mix, op_pow, op_rgb_merge,
 };
 use crate::pbr::{
     curvature_from_height, hbao_from_height, measure_seam_gray, measure_seam_vec3,
@@ -583,6 +590,117 @@ impl GraphSession {
                 );
                 (Buf::Gray(hg), Some(Buf::Gray(id)))
             }
+            Op::TileSampler {
+                pattern,
+                scale_map,
+                rot_map,
+                mask_map,
+                rows,
+                cols,
+                stagger,
+                scale,
+                scale_rand,
+                scale_map_str,
+                rot_deg,
+                rot_rand,
+                rot_map_str,
+                pos_rand,
+                h_rand,
+                mask_thresh,
+                mode,
+                seed,
+            } => {
+                let pat = self.get_cached_gray(env, pattern, line)?;
+                let sm = match scale_map {
+                    Some(n) => Some(self.get_cached_gray(env, n, line)?),
+                    None => None,
+                };
+                let rm = match rot_map {
+                    Some(n) => Some(self.get_cached_gray(env, n, line)?),
+                    None => None,
+                };
+                let mm = match mask_map {
+                    Some(n) => Some(self.get_cached_gray(env, n, line)?),
+                    None => None,
+                };
+                let params = TileSamplerParams {
+                    rows: *rows,
+                    cols: *cols,
+                    stagger: *stagger,
+                    scale: *scale,
+                    scale_rand: *scale_rand,
+                    scale_map_str: *scale_map_str,
+                    rot_deg: *rot_deg,
+                    rot_rand: *rot_rand,
+                    rot_map_str: *rot_map_str,
+                    pos_rand: *pos_rand,
+                    h_rand: *h_rand,
+                    mask_thresh: *mask_thresh,
+                    mode: *mode,
+                    seed: *seed,
+                };
+                let (hg, id) = op_tile_sampler(pat, sm, rm, mm, w, h, &params, wrap);
+                (Buf::Gray(hg), Some(Buf::Gray(id)))
+            }
+            Op::Splatter {
+                src,
+                mask,
+                count,
+                scale_min,
+                scale_max,
+                aspect,
+                rot_min,
+                rot_max,
+                h_min,
+                h_max,
+                mode,
+                seed,
+            } => {
+                let stamp = self.get_cached_gray(env, src, line)?;
+                let m = match mask {
+                    Some(mn) => Some(self.get_cached_gray(env, mn, line)?),
+                    None => None,
+                };
+                let params = SplatterParams {
+                    count: *count,
+                    scale_min: *scale_min,
+                    scale_max: *scale_max,
+                    aspect: *aspect,
+                    rot_min: *rot_min,
+                    rot_max: *rot_max,
+                    h_min: *h_min,
+                    h_max: *h_max,
+                    mode: *mode,
+                    seed: *seed,
+                };
+                let (hg, id) = op_splatter(stamp, m, w, h, &params, wrap);
+                (Buf::Gray(hg), Some(Buf::Gray(id)))
+            }
+            Op::Shape {
+                kind,
+                sx,
+                sy,
+                cx,
+                cy,
+                bevel,
+                rot_deg,
+                curve,
+                sides,
+            } => (
+                Buf::Gray(gen_shape(
+                    w, h, *kind, *sx, *sy, *cx, *cy, *bevel, *rot_deg, *curve, *sides, wrap,
+                )),
+                None,
+            ),
+            Op::Gradient {
+                angle_deg,
+                freq,
+                radial,
+                wave,
+            } => (
+                Buf::Gray(gen_gradient(w, h, *angle_deg, *freq, *radial, *wave)),
+                None,
+            ),
             Op::Fbm {
                 scale_x,
                 scale_y,
@@ -648,6 +766,125 @@ impl GraphSession {
                 let s = self.get_cached(env, src, line)?;
                 let g = self.get_cached_gray(env, by, line)?;
                 (op_warp(s, g, *strength, wrap), None)
+            }
+            Op::DirWarp {
+                src,
+                by,
+                strength,
+                angle_deg,
+            } => {
+                let s = self.get_cached(env, src, line)?;
+                let g = self.get_cached_gray(env, by, line)?;
+                (op_dir_warp(s, g, *strength, *angle_deg, wrap), None)
+            }
+            Op::VectorWarp { src, by, strength } => {
+                let s = self.get_cached(env, src, line)?;
+                let c = self.get_cached(env, by, line)?.to_color();
+                (op_vector_warp(s, &c, *strength, wrap), None)
+            }
+            Op::FloodFill {
+                src,
+                thresh,
+                mode,
+                seed,
+            } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_flood_fill(g, *thresh, *mode, *seed, wrap)), None)
+            }
+            Op::Distance {
+                src,
+                thresh,
+                max_dist,
+                inside,
+            } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (
+                    Buf::Gray(op_distance(g, *thresh, *max_dist, *inside, wrap)),
+                    None,
+                )
+            }
+            Op::Bevel {
+                src,
+                dist,
+                smooth,
+                thresh,
+            } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_bevel(g, *dist, *smooth, *thresh, wrap)), None)
+            }
+            Op::EdgeDetect {
+                src,
+                width,
+                roundness,
+                tol,
+            } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (
+                    Buf::Gray(op_edge_detect(g, *width, *roundness, *tol, wrap)),
+                    None,
+                )
+            }
+            Op::Transform {
+                src,
+                tile_x,
+                tile_y,
+                off_x,
+                off_y,
+                rot_deg,
+                wrap_override,
+            } => {
+                let s = self.get_cached(env, src, line)?;
+                (
+                    op_transform(
+                        s,
+                        *tile_x,
+                        *tile_y,
+                        *off_x,
+                        *off_y,
+                        *rot_deg,
+                        wrap_override.unwrap_or(wrap),
+                    ),
+                    None,
+                )
+            }
+            Op::Quantize { src, steps, smooth } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_quantize(g, *steps, *smooth)), None)
+            }
+            Op::AutoLevels { src } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_auto_levels(g)), None)
+            }
+            Op::HistRange { src, pos, range } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_hist_range(g, *pos, *range)), None)
+            }
+            Op::Pow { src, exp } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_pow(g, *exp)), None)
+            }
+            Op::Clamp { src, lo, hi } => {
+                let g = self.get_cached_gray(env, src, line)?;
+                (Buf::Gray(op_clamp(g, *lo, *hi)), None)
+            }
+            Op::Hsl {
+                src,
+                h_shift,
+                s_mul,
+                l_mul,
+            } => {
+                let c = self.get_cached(env, src, line)?.to_color();
+                (Buf::Color(op_hsl(&c, *h_shift, *s_mul, *l_mul)), None)
+            }
+            Op::Extract { src, ch } => {
+                let c = self.get_cached(env, src, line)?.to_color();
+                (Buf::Gray(op_extract(&c, *ch)), None)
+            }
+            Op::RgbMerge { r, g, b } => {
+                let br = self.resolve_valref(r, env, w, h, line)?.to_gray();
+                let bg = self.resolve_valref(g, env, w, h, line)?.to_gray();
+                let bb = self.resolve_valref(b, env, w, h, line)?.to_gray();
+                (Buf::Color(op_rgb_merge(&br, &bg, &bb)), None)
             }
             Op::Levels {
                 src,
@@ -1142,6 +1379,120 @@ fn compute_op_hashes(
             mh.write_f32(*tilt);
             mh.write_u64(*seed);
         }
+        Op::TileSampler {
+            pattern,
+            scale_map,
+            rot_map,
+            mask_map,
+            rows,
+            cols,
+            stagger,
+            scale,
+            scale_rand,
+            scale_map_str,
+            rot_deg,
+            rot_rand,
+            rot_map_str,
+            pos_rand,
+            h_rand,
+            mask_thresh,
+            mode,
+            seed,
+        } => {
+            has_second = true;
+            mh.write_str("tile_sampler");
+            mh.write_u64(lookup_hash(env, pattern, line)?);
+            for opt in [scale_map, rot_map, mask_map] {
+                if let Some(m) = opt {
+                    mh.write_u64(1);
+                    mh.write_u64(lookup_hash(env, m, line)?);
+                } else {
+                    mh.write_u64(0);
+                }
+            }
+            mh.write_usize(*rows);
+            mh.write_usize(*cols);
+            mh.write_f32(*stagger);
+            mh.write_f32(*scale);
+            mh.write_f32(*scale_rand);
+            mh.write_f32(*scale_map_str);
+            mh.write_f32(*rot_deg);
+            mh.write_f32(*rot_rand);
+            mh.write_f32(*rot_map_str);
+            mh.write_f32(*pos_rand);
+            mh.write_f32(*h_rand);
+            mh.write_f32(*mask_thresh);
+            mh.write_str(mode.as_str());
+            mh.write_u64(*seed);
+        }
+        Op::Splatter {
+            src,
+            mask,
+            count,
+            scale_min,
+            scale_max,
+            aspect,
+            rot_min,
+            rot_max,
+            h_min,
+            h_max,
+            mode,
+            seed,
+        } => {
+            has_second = true;
+            mh.write_str("splatter");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            if let Some(m) = mask {
+                mh.write_u64(1);
+                mh.write_u64(lookup_hash(env, m, line)?);
+            } else {
+                mh.write_u64(0);
+            }
+            mh.write_usize(*count);
+            mh.write_f32(*scale_min);
+            mh.write_f32(*scale_max);
+            mh.write_f32(*aspect);
+            mh.write_f32(*rot_min);
+            mh.write_f32(*rot_max);
+            mh.write_f32(*h_min);
+            mh.write_f32(*h_max);
+            mh.write_str(mode.as_str());
+            mh.write_u64(*seed);
+        }
+        Op::Shape {
+            kind,
+            sx,
+            sy,
+            cx,
+            cy,
+            bevel,
+            rot_deg,
+            curve,
+            sides,
+        } => {
+            mh.write_str("shape");
+            mh.write_str(kind.as_str());
+            mh.write_f32(*sx);
+            mh.write_f32(*sy);
+            mh.write_f32(*cx);
+            mh.write_f32(*cy);
+            mh.write_f32(*bevel);
+            mh.write_f32(*rot_deg);
+            mh.write_f32(*curve);
+            mh.write_usize(*sides);
+        }
+        Op::Gradient {
+            angle_deg,
+            freq,
+            radial,
+            wave,
+        } => {
+            mh.write_str("gradient");
+            mh.write_f32(*angle_deg);
+            mh.write_f32(*freq);
+            mh.write_bool(*radial);
+            mh.write_bool(*wave);
+        }
         Op::Fbm {
             scale_x,
             scale_y,
@@ -1205,6 +1556,140 @@ fn compute_op_hashes(
             mh.write_u64(lookup_hash(env, src, line)?);
             mh.write_u64(lookup_hash(env, by, line)?);
             mh.write_f32(*strength);
+        }
+        Op::DirWarp {
+            src,
+            by,
+            strength,
+            angle_deg,
+        } => {
+            mh.write_str("dir_warp");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_u64(lookup_hash(env, by, line)?);
+            mh.write_f32(*strength);
+            mh.write_f32(*angle_deg);
+        }
+        Op::VectorWarp { src, by, strength } => {
+            mh.write_str("vector_warp");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_u64(lookup_hash(env, by, line)?);
+            mh.write_f32(*strength);
+        }
+        Op::FloodFill {
+            src,
+            thresh,
+            mode,
+            seed,
+        } => {
+            mh.write_str("flood_fill");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*thresh);
+            mh.write_str(mode.as_str());
+            mh.write_u64(*seed);
+        }
+        Op::Distance {
+            src,
+            thresh,
+            max_dist,
+            inside,
+        } => {
+            mh.write_str("distance");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*thresh);
+            mh.write_f32(*max_dist);
+            mh.write_bool(*inside);
+        }
+        Op::Bevel {
+            src,
+            dist,
+            smooth,
+            thresh,
+        } => {
+            mh.write_str("bevel");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*dist);
+            mh.write_f32(*smooth);
+            mh.write_f32(*thresh);
+        }
+        Op::EdgeDetect {
+            src,
+            width,
+            roundness,
+            tol,
+        } => {
+            mh.write_str("edge_detect");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*width);
+            mh.write_f32(*roundness);
+            mh.write_f32(*tol);
+        }
+        Op::Transform {
+            src,
+            tile_x,
+            tile_y,
+            off_x,
+            off_y,
+            rot_deg,
+            wrap_override,
+        } => {
+            mh.write_str("transform");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*tile_x);
+            mh.write_f32(*tile_y);
+            mh.write_f32(*off_x);
+            mh.write_f32(*off_y);
+            mh.write_f32(*rot_deg);
+            mh.write_str(wrap_override.map_or("inherit", |w| w.as_str()));
+        }
+        Op::Quantize { src, steps, smooth } => {
+            mh.write_str("quantize");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_usize(*steps);
+            mh.write_f32(*smooth);
+        }
+        Op::AutoLevels { src } => {
+            mh.write_str("auto_levels");
+            mh.write_u64(lookup_hash(env, src, line)?);
+        }
+        Op::HistRange { src, pos, range } => {
+            mh.write_str("hist_range");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*pos);
+            mh.write_f32(*range);
+        }
+        Op::Pow { src, exp } => {
+            mh.write_str("pow");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*exp);
+        }
+        Op::Clamp { src, lo, hi } => {
+            mh.write_str("clamp");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*lo);
+            mh.write_f32(*hi);
+        }
+        Op::Hsl {
+            src,
+            h_shift,
+            s_mul,
+            l_mul,
+        } => {
+            mh.write_str("hsl");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_f32(*h_shift);
+            mh.write_f32(*s_mul);
+            mh.write_f32(*l_mul);
+        }
+        Op::Extract { src, ch } => {
+            mh.write_str("extract");
+            mh.write_u64(lookup_hash(env, src, line)?);
+            mh.write_str(ch.as_str());
+        }
+        Op::RgbMerge { r, g, b } => {
+            mh.write_str("rgb_merge");
+            hash_valref(&mut mh, r, env, line)?;
+            hash_valref(&mut mh, g, env, line)?;
+            hash_valref(&mut mh, b, env, line)?;
         }
         Op::Levels {
             src,

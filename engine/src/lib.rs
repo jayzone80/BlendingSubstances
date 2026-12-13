@@ -189,6 +189,90 @@ pub fn spec_to_json(spec: &GraphSpec) -> String {
                     "\"op\":\"tile_grid\",\"params\":{{\"rows\":{rows},\"cols\":{cols},\"stagger\":{stagger},\"gap\":{gap},\"bevel\":{bevel},\"rand_h\":{rand_h},\"tilt\":{tilt},\"seed\":{seed}}}"
                 );
             }
+            Op::TileSampler {
+                pattern,
+                scale_map,
+                rot_map,
+                mask_map,
+                rows,
+                cols,
+                stagger,
+                scale,
+                scale_rand,
+                scale_map_str,
+                rot_deg,
+                rot_rand,
+                rot_map_str,
+                pos_rand,
+                h_rand,
+                mask_thresh,
+                mode,
+                seed,
+            } => {
+                let opt_s = |o: &Option<String>| match o {
+                    Some(v) => json_escape(v),
+                    None => "null".to_string(),
+                };
+                let _ = write!(
+                    s,
+                    "\"op\":\"tile_sampler\",\"params\":{{\"pattern\":{},\"scale_map\":{},\"rot_map\":{},\"mask_map\":{},\"rows\":{rows},\"cols\":{cols},\"stagger\":{stagger},\"scale\":{scale},\"scale_rand\":{scale_rand},\"scale_map_str\":{scale_map_str},\"rot\":{rot_deg},\"rot_rand\":{rot_rand},\"rot_map_str\":{rot_map_str},\"pos_rand\":{pos_rand},\"h_rand\":{h_rand},\"mask_thresh\":{mask_thresh},\"mode\":{},\"seed\":{seed}}}",
+                    json_escape(pattern),
+                    opt_s(scale_map),
+                    opt_s(rot_map),
+                    opt_s(mask_map),
+                    json_escape(mode.as_str())
+                );
+            }
+            Op::Splatter {
+                src,
+                mask,
+                count,
+                scale_min,
+                scale_max,
+                aspect,
+                rot_min,
+                rot_max,
+                h_min,
+                h_max,
+                mode,
+                seed,
+            } => {
+                let mask_j = mask.as_deref().map(json_escape).unwrap_or_else(|| "null".into());
+                let _ = write!(
+                    s,
+                    "\"op\":\"splatter\",\"params\":{{\"src\":{},\"mask\":{mask_j},\"count\":{count},\"scale_min\":{scale_min},\"scale_max\":{scale_max},\"aspect\":{aspect},\"rot_min\":{rot_min},\"rot_max\":{rot_max},\"h_min\":{h_min},\"h_max\":{h_max},\"mode\":{},\"seed\":{seed}}}",
+                    json_escape(src),
+                    json_escape(mode.as_str())
+                );
+            }
+            Op::Shape {
+                kind,
+                sx,
+                sy,
+                cx,
+                cy,
+                bevel,
+                rot_deg,
+                curve,
+                sides,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"shape\",\"params\":{{\"kind\":{},\"sx\":{sx},\"sy\":{sy},\"cx\":{cx},\"cy\":{cy},\"bevel\":{bevel},\"rot\":{rot_deg},\"curve\":{curve},\"sides\":{sides}}}",
+                    json_escape(kind.as_str())
+                );
+            }
+            Op::Gradient {
+                angle_deg,
+                freq,
+                radial,
+                wave,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"gradient\",\"params\":{{\"angle\":{angle_deg},\"freq\":{freq},\"radial\":{radial},\"wave\":{wave}}}"
+                );
+            }
             Op::Fbm {
                 scale_x,
                 scale_y,
@@ -249,6 +333,156 @@ pub fn spec_to_json(spec: &GraphSpec) -> String {
                     "\"op\":\"warp\",\"params\":{{\"src\":{},\"by\":{},\"str\":{strength}}}",
                     json_escape(src),
                     json_escape(by)
+                );
+            }
+            Op::DirWarp {
+                src,
+                by,
+                strength,
+                angle_deg,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"dir_warp\",\"params\":{{\"src\":{},\"by\":{},\"str\":{strength},\"angle\":{angle_deg}}}",
+                    json_escape(src),
+                    json_escape(by)
+                );
+            }
+            Op::VectorWarp { src, by, strength } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"vector_warp\",\"params\":{{\"src\":{},\"by\":{},\"str\":{strength}}}",
+                    json_escape(src),
+                    json_escape(by)
+                );
+            }
+            Op::FloodFill {
+                src,
+                thresh,
+                mode,
+                seed,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"flood_fill\",\"params\":{{\"src\":{},\"thresh\":{thresh},\"mode\":{},\"seed\":{seed}}}",
+                    json_escape(src),
+                    json_escape(mode.as_str())
+                );
+            }
+            Op::Distance {
+                src,
+                thresh,
+                max_dist,
+                inside,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"distance\",\"params\":{{\"src\":{},\"thresh\":{thresh},\"max\":{max_dist},\"inside\":{inside}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Bevel {
+                src,
+                dist,
+                smooth,
+                thresh,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"bevel\",\"params\":{{\"src\":{},\"dist\":{dist},\"smooth\":{smooth},\"thresh\":{thresh}}}",
+                    json_escape(src)
+                );
+            }
+            Op::EdgeDetect {
+                src,
+                width,
+                roundness,
+                tol,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"edge_detect\",\"params\":{{\"src\":{},\"width\":{width},\"roundness\":{roundness},\"tol\":{tol}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Transform {
+                src,
+                tile_x,
+                tile_y,
+                off_x,
+                off_y,
+                rot_deg,
+                wrap_override,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"transform\",\"params\":{{\"src\":{},\"tile_x\":{tile_x},\"tile_y\":{tile_y},\"off_x\":{off_x},\"off_y\":{off_y},\"rot\":{rot_deg},\"wrap\":{}}}",
+                    json_escape(src),
+                    json_escape(wrap_override.map_or("inherit", |w| w.as_str()))
+                );
+            }
+            Op::Quantize { src, steps, smooth } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"quantize\",\"params\":{{\"src\":{},\"steps\":{steps},\"smooth\":{smooth}}}",
+                    json_escape(src)
+                );
+            }
+            Op::AutoLevels { src } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"auto_levels\",\"params\":{{\"src\":{}}}",
+                    json_escape(src)
+                );
+            }
+            Op::HistRange { src, pos, range } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"hist_range\",\"params\":{{\"src\":{},\"pos\":{pos},\"range\":{range}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Pow { src, exp } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"pow\",\"params\":{{\"src\":{},\"exp\":{exp}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Clamp { src, lo, hi } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"clamp\",\"params\":{{\"src\":{},\"lo\":{lo},\"hi\":{hi}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Hsl {
+                src,
+                h_shift,
+                s_mul,
+                l_mul,
+            } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"hsl\",\"params\":{{\"src\":{},\"h\":{h_shift},\"s\":{s_mul},\"l\":{l_mul}}}",
+                    json_escape(src)
+                );
+            }
+            Op::Extract { src, ch } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"extract\",\"params\":{{\"src\":{},\"ch\":{}}}",
+                    json_escape(src),
+                    json_escape(ch.as_str())
+                );
+            }
+            Op::RgbMerge { r, g, b } => {
+                let _ = write!(
+                    s,
+                    "\"op\":\"rgb_merge\",\"params\":{{\"r\":{},\"g\":{},\"b\":{}}}",
+                    valref_to_json(r),
+                    valref_to_json(g),
+                    valref_to_json(b)
                 );
             }
             Op::Levels {
@@ -810,5 +1044,65 @@ layout {
         assert!(json.contains("\"dst2\":\"brick_id\""));
         assert!(json.contains("\"op\":\"height_blend\""));
         assert!(json.contains("\"dst2\":\"brick_mask\""));
+    }
+
+    #[test]
+    fn full_node_suite_parse_roundtrip_and_eval() {
+        let dsl = r#"
+bsub full_suite res=64 tile=2,2 depth=0.1 wrap=xy normal=gl seed=7
+
+disc = shape disc size=0.6,0.6 pos=0.5,0.5 bevel=0.15 rot=15 curve=0 sides=6
+poly = shape polygon size=0.7,0.7 bevel=0.1 sides=6
+grad = gradient angle=45 freq=2 radial=0 wave=1
+n1 = fbm scale=4,4 oct=3 lac=2 gain=0.5
+v1 = voronoi scale=4,4 jitter=0.8 mode=edge
+
+s_h, s_id = splatter disc mask=grad count=32 scale=0.12..0.22 aspect=1 rot=0..360 h=0.6..1 mode=max
+t_h, t_id = tile_sampler poly scale_map=n1 rot_map=grad mask=grad rows=4 cols=4 stagger=0.5 scale=0.8 scale_rand=0.1 scale_map_str=0.3 rot=0 rot_rand=0.2 rot_map_str=0.5 pos_rand=0.1 h_rand=0.2 mask_thresh=0.1 mode=max
+
+edges = edge_detect v1 width=0.04 roundness=0.5 tol=0.08
+ff_id = flood_fill edges thresh=0.5 mode=id
+ff_grad = flood_fill edges thresh=0.5 mode=rand_grad
+dist = distance edges thresh=0.5 max=0.15 inside=1
+bev = bevel edges dist=0.05 smooth=0.5 thresh=0.5
+
+dw = dir_warp t_h by=n1 str=0.04 angle=30
+xf = transform dw tile=2,2 off=0.1,0.1 rot=10 wrap=xy
+qt = quantize xf steps=5 smooth=0.15
+al = auto_levels qt
+hr = hist_range al pos=0.5 range=0.6
+pw = pow hr exp=1.2
+cl = clamp pw range=0.1..0.9
+bl = blend cl bev mode=soft_light str=0.5
+
+rgb = rgb_merge n1 grad 0.5
+vw = vector_warp bl by=rgb str=0.03
+col = grad_map ff_id #334455@0 #aabbcc@1
+col_hsl = hsl col h=0.05 s=1.1 l=0.95
+lum = extract col_hsl ch=lum
+
+out albedo=col_hsl height=vw rough=lum metal=0 ao=dist
+"#;
+        let spec1 = parse_dsl(dsl).expect("parse full suite");
+        let formatted = format_dsl(&spec1);
+        let spec2 = parse_dsl(&formatted).expect("reparse full suite");
+        assert_eq!(spec1.stmts.len(), spec2.stmts.len());
+        for (a, b) in spec1.stmts.iter().zip(spec2.stmts.iter()) {
+            assert_eq!(a.op, b.op);
+        }
+
+        let mut sess = GraphSession::new();
+        let st1 = sess.eval(&spec2, None).expect("eval full suite");
+        assert_eq!(st1.evaluated_nodes, spec2.stmts.len());
+        let st2 = sess.eval(&spec2, None).expect("cached full suite");
+        assert_eq!(st2.evaluated_nodes, 0);
+
+        let json = spec_to_json(&spec2);
+        assert!(json.contains("\"op\":\"tile_sampler\""));
+        assert!(json.contains("\"op\":\"flood_fill\""));
+        assert!(json.contains("\"op\":\"edge_detect\""));
+        assert!(json.contains("\"op\":\"bevel\""));
+        assert!(json.contains("\"op\":\"vector_warp\""));
+        assert!(json.contains("\"op\":\"hsl\""));
     }
 }

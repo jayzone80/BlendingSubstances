@@ -10,6 +10,7 @@ pub enum BlendMode {
     Max,
     Min,
     Overlay,
+    SoftLight,
 }
 
 impl BlendMode {
@@ -23,6 +24,7 @@ impl BlendMode {
             "max" | "lighten" => Some(BlendMode::Max),
             "min" | "darken" => Some(BlendMode::Min),
             "overlay" => Some(BlendMode::Overlay),
+            "soft_light" | "softlight" => Some(BlendMode::SoftLight),
             _ => None,
         }
     }
@@ -37,6 +39,7 @@ impl BlendMode {
             BlendMode::Max => "max",
             BlendMode::Min => "min",
             BlendMode::Overlay => "overlay",
+            BlendMode::SoftLight => "soft_light",
         }
     }
 }
@@ -58,6 +61,7 @@ fn blend_scalar(a: f32, b: f32, mode: BlendMode) -> f32 {
                 (1.0 - 2.0 * (1.0 - a) * (1.0 - b)).clamp(0.0, 1.0)
             }
         }
+        BlendMode::SoftLight => ((1.0 - 2.0 * b) * a * a + 2.0 * b * a).clamp(0.0, 1.0),
     }
 }
 
@@ -275,6 +279,207 @@ pub fn op_grad_map(src: &GrayBuf, stops: &[(f32, [f32; 3])]) -> ColorBuf {
     ColorBuf {
         w: src.w,
         h: src.h,
+        data,
+    }
+}
+
+pub fn op_auto_levels(src: &GrayBuf) -> GrayBuf {
+    let (lo, hi) = src.min_max();
+    let span = hi - lo;
+    if span < 1e-6 {
+        return GrayBuf::new(src.w, src.h, 0.5);
+    }
+    let inv = 1.0 / span;
+    GrayBuf {
+        w: src.w,
+        h: src.h,
+        data: src.data.iter().map(|&v| ((v - lo) * inv).clamp(0.0, 1.0)).collect(),
+    }
+}
+
+pub fn op_hist_range(src: &GrayBuf, pos: f32, range: f32) -> GrayBuf {
+    let r = range.clamp(0.0, 1.0);
+    let p = pos.clamp(0.0, 1.0);
+    let lo = (p - r * 0.5).clamp(0.0, 1.0);
+    let hi = (p + r * 0.5).clamp(0.0, 1.0);
+    GrayBuf {
+        w: src.w,
+        h: src.h,
+        data: src
+            .data
+            .iter()
+            .map(|&v| (lo + v.clamp(0.0, 1.0) * (hi - lo)).clamp(0.0, 1.0))
+            .collect(),
+    }
+}
+
+pub fn op_pow(src: &GrayBuf, exp: f32) -> GrayBuf {
+    let e = exp.clamp(0.01, 32.0);
+    GrayBuf {
+        w: src.w,
+        h: src.h,
+        data: src.data.iter().map(|&v| v.clamp(0.0, 1.0).powf(e)).collect(),
+    }
+}
+
+pub fn op_clamp(src: &GrayBuf, lo: f32, hi: f32) -> GrayBuf {
+    let a = lo.min(hi);
+    let b = lo.max(hi);
+    GrayBuf {
+        w: src.w,
+        h: src.h,
+        data: src.data.iter().map(|&v| v.clamp(a, b)).collect(),
+    }
+}
+
+fn rgb_to_hsl(rgb: [f32; 3]) -> [f32; 3] {
+    let r = rgb[0].clamp(0.0, 1.0);
+    let g = rgb[1].clamp(0.0, 1.0);
+    let b = rgb[2].clamp(0.0, 1.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d < 1e-6 {
+        return [0.0, 0.0, l];
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min).max(1e-6)
+    } else {
+        d / (max + min).max(1e-6)
+    };
+    let h = if (max - r).abs() < 1e-6 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-6 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    [h, s, l]
+}
+
+fn hsl_to_rgb(hsl: [f32; 3]) -> [f32; 3] {
+    let h = hsl[0].rem_euclid(1.0);
+    let s = hsl[1].clamp(0.0, 1.0);
+    let l = hsl[2].clamp(0.0, 1.0);
+    if s < 1e-6 {
+        return [l, l, l];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue2rgb = |mut t: f32| -> f32 {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [
+        hue2rgb(h + 1.0 / 3.0),
+        hue2rgb(h),
+        hue2rgb(h - 1.0 / 3.0),
+    ]
+}
+
+pub fn op_hsl(src: &ColorBuf, h_shift: f32, s_mul: f32, l_mul: f32) -> ColorBuf {
+    let data = src
+        .data
+        .iter()
+        .map(|&lin| {
+            // Adjust in perceptual sRGB/gamma space for intuitive artist control
+            let p = [
+                lin[0].clamp(0.0, 1.0).powf(1.0 / 2.2),
+                lin[1].clamp(0.0, 1.0).powf(1.0 / 2.2),
+                lin[2].clamp(0.0, 1.0).powf(1.0 / 2.2),
+            ];
+            let mut hsl = rgb_to_hsl(p);
+            hsl[0] = (hsl[0] + h_shift).rem_euclid(1.0);
+            hsl[1] = (hsl[1] * s_mul).clamp(0.0, 1.0);
+            hsl[2] = (hsl[2] * l_mul).clamp(0.0, 1.0);
+            let adj = hsl_to_rgb(hsl);
+            [
+                adj[0].clamp(0.0, 1.0).powf(2.2),
+                adj[1].clamp(0.0, 1.0).powf(2.2),
+                adj[2].clamp(0.0, 1.0).powf(2.2),
+            ]
+        })
+        .collect();
+    ColorBuf {
+        w: src.w,
+        h: src.h,
+        data,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExtractChannel {
+    R,
+    G,
+    B,
+    Lum,
+}
+
+impl ExtractChannel {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "r" | "red" => Some(ExtractChannel::R),
+            "g" | "green" => Some(ExtractChannel::G),
+            "b" | "blue" => Some(ExtractChannel::B),
+            "lum" | "gray" | "luma" => Some(ExtractChannel::Lum),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExtractChannel::R => "r",
+            ExtractChannel::G => "g",
+            ExtractChannel::B => "b",
+            ExtractChannel::Lum => "lum",
+        }
+    }
+}
+
+pub fn op_extract(src: &ColorBuf, ch: ExtractChannel) -> GrayBuf {
+    let data = src
+        .data
+        .iter()
+        .map(|&c| match ch {
+            ExtractChannel::R => c[0].clamp(0.0, 1.0),
+            ExtractChannel::G => c[1].clamp(0.0, 1.0),
+            ExtractChannel::B => c[2].clamp(0.0, 1.0),
+            ExtractChannel::Lum => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).clamp(0.0, 1.0),
+        })
+        .collect();
+    GrayBuf {
+        w: src.w,
+        h: src.h,
+        data,
+    }
+}
+
+pub fn op_rgb_merge(r: &GrayBuf, g: &GrayBuf, b: &GrayBuf) -> ColorBuf {
+    let n = r.w * r.h;
+    let mut data = Vec::with_capacity(n);
+    for i in 0..n {
+        data.push([
+            r.data[i].clamp(0.0, 1.0),
+            g.data[i].clamp(0.0, 1.0),
+            b.data[i].clamp(0.0, 1.0),
+        ]);
+    }
+    ColorBuf {
+        w: r.w,
+        h: r.h,
         data,
     }
 }

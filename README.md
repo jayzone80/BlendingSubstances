@@ -25,7 +25,7 @@ Whenever Python files change here, press **F3 → Reload Scripts** in Blender to
 
 ### 3. Workflow & Previews
 1. Switch any Editor area to **BlendingSubstances** and open the N-panel (**BlendingSubstances** tab).
-2. Click **Load Stylized Brick Wall** (or **Open .bsub**).
+2. Click **New Graph** (to start from scratch with `Shift+A`) or **Import .bsub** (e.g. `examples/stylized_brick_wall.bsub`).
 3. **Live GPU Node Thumbnails** render directly above every node in the graph (toggle `All Nodes` / `Selected & Pinned` / `Off` in the Node Editor top bar).
 4. **2D View (`BSub_Preview`) & Pinning:**
    * Open an Image Editor pane showing `BSub_Preview` for a full-resolution 2D view — clicking any node automatically displays it there (with a **2x2** tile toggle in the top bar for seam inspection).
@@ -48,6 +48,16 @@ Whenever Python files change here, press **F3 → Reload Scripts** in Blender to
   # Or pass inline DSL text directly:
   # bpy.ops.bsub.apply_dsl(dsl="bsub my_mat res=512\n...", assign_to_selected=True)
   ```
+
+## Node Library (36 Nodes)
+
+| Category | Nodes |
+| :--- | :--- |
+| **Generators** | `tile_grid`, `tile_sampler`, `splatter`, `shape` (`disc\|box\|paraboloid\|cone\|pyramid\|polygon\|blade`), `gradient`, `fbm`, `voronoi`, `const_gray`, `const_color` |
+| **Filters & Warps** | `blur` (isotropic + anisotropic), `slope_blur`, `warp`, `dir_warp`, `vector_warp`, `transform`, `quantize` |
+| **Analysis & Masks** | `flood_fill` (`id\|grad_x\|grad_y\|rand_grad\|size`), `distance` (exact periodic EDT), `bevel`, `edge_detect` |
+| **Tone & Color** | `levels`, `auto_levels`, `hist_scan`, `hist_range`, `invert`, `pow`, `clamp`, `blend` (`copy\|add\|sub\|mul\|screen\|max\|min\|overlay\|soft_light`), `height_blend`, `mix`, `grad_map`, `hsl`, `extract`, `rgb_merge` |
+| **PBR & Output** | `curvature`, `hbao`, `out` (Scharr Normal + live `Principled BSDF` + 1K–4K PNG export) |
 
 ## CLI & Tests
 ```sh

@@ -164,6 +164,48 @@ def serialize_tree_to_dsl(tree: bpy.types.NodeTree, include_layout: bool = True)
                 f"gap={_fmt(n.gap)} bevel={_fmt(n.bevel)} rand_h={_fmt(n.rand_h)} "
                 f"tilt={_fmt(n.tilt)} seed={n.seed}"
             )
+        elif op == "tile_sampler":
+            pat = buf_for_socket(n.inputs["Pattern"])
+            if not pat:
+                continue
+            rhs = (
+                f"tile_sampler {pat} rows={n.rows} cols={n.cols} stagger={_fmt(n.stagger)} "
+                f"scale={_fmt(n.scale)} scale_rand={_fmt(n.scale_rand)} scale_map_str={_fmt(n.scale_map_str)} "
+                f"rot={_fmt(n.rot)} rot_rand={_fmt(n.rot_rand)} rot_map_str={_fmt(n.rot_map_str)} "
+                f"pos_rand={_fmt(n.pos_rand)} h_rand={_fmt(n.h_rand)} mask_thresh={_fmt(n.mask_thresh)} "
+                f"mode={n.mode} seed={n.seed}"
+            )
+            sm = buf_for_socket(n.inputs["Scale Map"])
+            rm = buf_for_socket(n.inputs["Rot Map"])
+            mm = buf_for_socket(n.inputs["Mask"])
+            if sm:
+                rhs += f" scale_map={sm}"
+            if rm:
+                rhs += f" rot_map={rm}"
+            if mm:
+                rhs += f" mask={mm}"
+        elif op == "splatter":
+            src = buf_for_socket(n.inputs["Stamp"])
+            if not src:
+                continue
+            rhs = (
+                f"splatter {src} count={n.count} scale={_fmt(n.scale_min)}..{_fmt(n.scale_max)} "
+                f"aspect={_fmt(n.aspect)} rot={_fmt(n.rot_min)}..{_fmt(n.rot_max)} "
+                f"h={_fmt(n.h_min)}..{_fmt(n.h_max)} mode={n.mode} seed={n.seed}"
+            )
+            m = buf_for_socket(n.inputs["Mask"])
+            if m:
+                rhs += f" mask={m}"
+        elif op == "shape":
+            rhs = (
+                f"shape {n.kind} size={_fmt(n.sx)},{_fmt(n.sy)} pos={_fmt(n.cx)},{_fmt(n.cy)} "
+                f"bevel={_fmt(n.bevel)} rot={_fmt(n.rot)} curve={_fmt(n.curve)} sides={n.sides}"
+            )
+        elif op == "gradient":
+            rhs = (
+                f"gradient angle={_fmt(n.angle)} freq={_fmt(n.freq)} "
+                f"radial={1 if n.radial else 0} wave={1 if n.wave else 0}"
+            )
         elif op == "fbm":
             rhs = (
                 f"fbm scale={_fmt(n.scale_x)},{_fmt(n.scale_y)} oct={n.octaves} "
@@ -192,6 +234,88 @@ def serialize_tree_to_dsl(tree: bpy.types.NodeTree, include_layout: bool = True)
             if not src or not by:
                 continue
             rhs = f"warp {src} by={by} str={_fmt(n.strength)}"
+        elif op == "dir_warp":
+            src = buf_for_socket(n.inputs["In"])
+            by = buf_for_socket(n.inputs["Guide"])
+            if not src or not by:
+                continue
+            rhs = f"dir_warp {src} by={by} str={_fmt(n.strength)} angle={_fmt(n.angle)}"
+        elif op == "vector_warp":
+            src = buf_for_socket(n.inputs["In"])
+            by = buf_for_socket(n.inputs["Vector"])
+            if not src or not by:
+                continue
+            rhs = f"vector_warp {src} by={by} str={_fmt(n.strength)}"
+        elif op == "flood_fill":
+            src = buf_for_socket(n.inputs["Mask"])
+            if not src:
+                continue
+            rhs = f"flood_fill {src} thresh={_fmt(n.thresh)} mode={n.mode} seed={n.seed}"
+        elif op == "distance":
+            src = buf_for_socket(n.inputs["Mask"])
+            if not src:
+                continue
+            rhs = f"distance {src} thresh={_fmt(n.thresh)} max={_fmt(n.max_dist)} inside={1 if n.inside else 0}"
+        elif op == "bevel":
+            src = buf_for_socket(n.inputs["Mask"])
+            if not src:
+                continue
+            rhs = f"bevel {src} dist={_fmt(n.dist)} smooth={_fmt(n.smooth)} thresh={_fmt(n.thresh)}"
+        elif op == "edge_detect":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"edge_detect {src} width={_fmt(n.width)} roundness={_fmt(n.roundness)} tol={_fmt(n.tol)}"
+        elif op == "transform":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = (
+                f"transform {src} tile={_fmt(n.tile_x)},{_fmt(n.tile_y)} "
+                f"off={_fmt(n.off_x)},{_fmt(n.off_y)} rot={_fmt(n.rot)}"
+            )
+            if n.wrap_override != "inherit":
+                rhs += f" wrap={n.wrap_override}"
+        elif op == "quantize":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"quantize {src} steps={n.steps} smooth={_fmt(n.smooth)}"
+        elif op == "auto_levels":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"auto_levels {src}"
+        elif op == "hist_range":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"hist_range {src} pos={_fmt(n.pos)} range={_fmt(n.range)}"
+        elif op == "pow":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"pow {src} exp={_fmt(n.exp)}"
+        elif op == "clamp":
+            src = buf_for_socket(n.inputs["In"])
+            if not src:
+                continue
+            rhs = f"clamp {src} range={_fmt(n.lo)}..{_fmt(n.hi)}"
+        elif op == "hsl":
+            src = buf_for_socket(n.inputs["Color"])
+            if not src:
+                continue
+            rhs = f"hsl {src} h={_fmt(n.h)} s={_fmt(n.s)} l={_fmt(n.l)}"
+        elif op == "extract":
+            src = buf_for_socket(n.inputs["Color"])
+            if not src:
+                continue
+            rhs = f"extract {src} ch={n.ch}"
+        elif op == "rgb_merge":
+            r = valref_for_socket(n.inputs["R"])
+            g = valref_for_socket(n.inputs["G"])
+            b = valref_for_socket(n.inputs["B"])
+            rhs = f"rgb_merge {r} {g} {b}"
         elif op == "levels":
             src = buf_for_socket(n.inputs["In"])
             if not src:
@@ -300,11 +424,11 @@ def _compute_auto_layout(stmts: list[dict], out_spec: dict) -> dict[str, tuple[f
     def input_bufs(st: dict) -> list[str]:
         p = st["params"]
         refs: list[str] = []
-        for k in ("src", "by", "bot", "top", "mask"):
+        for k in ("src", "by", "bot", "top", "mask", "pattern", "scale_map", "rot_map", "mask_map"):
             v = p.get(k)
             if isinstance(v, str) and v in buf_owner:
                 refs.append(buf_owner[v])
-        for k in ("a", "b"):
+        for k in ("a", "b", "r", "g"):
             v = p.get(k)
             if isinstance(v, dict) and v.get("kind") == "buf" and v["value"] in buf_owner:
                 refs.append(buf_owner[v["value"]])
@@ -441,6 +565,59 @@ def apply_dsl_to_tree(
                 n.rand_h = float(p["rand_h"])
                 n.tilt = float(p["tilt"])
                 n.seed = int(p["seed"])
+            elif op == "tile_sampler":
+                n.rows = int(p["rows"])
+                n.cols = int(p["cols"])
+                n.stagger = float(p["stagger"])
+                n.scale = float(p["scale"])
+                n.scale_rand = float(p["scale_rand"])
+                n.scale_map_str = float(p["scale_map_str"])
+                n.rot = float(p["rot"])
+                n.rot_rand = float(p["rot_rand"])
+                n.rot_map_str = float(p["rot_map_str"])
+                n.pos_rand = float(p["pos_rand"])
+                n.h_rand = float(p["h_rand"])
+                n.mask_thresh = float(p["mask_thresh"])
+                n.mode = p["mode"]
+                n.seed = int(p["seed"])
+                if p["pattern"] in out_sockets:
+                    tree.links.new(out_sockets[p["pattern"]], n.inputs["Pattern"])
+                if p.get("scale_map") and p["scale_map"] in out_sockets:
+                    tree.links.new(out_sockets[p["scale_map"]], n.inputs["Scale Map"])
+                if p.get("rot_map") and p["rot_map"] in out_sockets:
+                    tree.links.new(out_sockets[p["rot_map"]], n.inputs["Rot Map"])
+                if p.get("mask_map") and p["mask_map"] in out_sockets:
+                    tree.links.new(out_sockets[p["mask_map"]], n.inputs["Mask"])
+            elif op == "splatter":
+                n.count = int(p["count"])
+                n.scale_min = float(p["scale_min"])
+                n.scale_max = float(p["scale_max"])
+                n.aspect = float(p["aspect"])
+                n.rot_min = float(p["rot_min"])
+                n.rot_max = float(p["rot_max"])
+                n.h_min = float(p["h_min"])
+                n.h_max = float(p["h_max"])
+                n.mode = p["mode"]
+                n.seed = int(p["seed"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Stamp"])
+                if p.get("mask") and p["mask"] in out_sockets:
+                    tree.links.new(out_sockets[p["mask"]], n.inputs["Mask"])
+            elif op == "shape":
+                n.kind = p["kind"]
+                n.sx = float(p["sx"])
+                n.sy = float(p["sy"])
+                n.cx = float(p["cx"])
+                n.cy = float(p["cy"])
+                n.bevel = float(p["bevel"])
+                n.rot = float(p["rot"])
+                n.curve = float(p["curve"])
+                n.sides = int(p["sides"])
+            elif op == "gradient":
+                n.angle = float(p["angle"])
+                n.freq = float(p["freq"])
+                n.radial = bool(p["radial"])
+                n.wave = bool(p["wave"])
             elif op == "fbm":
                 n.scale_x = float(p["scale_x"])
                 n.scale_y = float(p["scale_y"])
@@ -475,6 +652,88 @@ def apply_dsl_to_tree(
                     tree.links.new(out_sockets[p["src"]], n.inputs["In"])
                 if p["by"] in out_sockets:
                     tree.links.new(out_sockets[p["by"]], n.inputs["Guide"])
+            elif op == "dir_warp":
+                n.strength = float(p["str"])
+                n.angle = float(p["angle"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+                if p["by"] in out_sockets:
+                    tree.links.new(out_sockets[p["by"]], n.inputs["Guide"])
+            elif op == "vector_warp":
+                n.strength = float(p["str"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+                if p["by"] in out_sockets:
+                    tree.links.new(out_sockets[p["by"]], n.inputs["Vector"])
+            elif op == "flood_fill":
+                n.thresh = float(p["thresh"])
+                n.mode = p["mode"]
+                n.seed = int(p["seed"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Mask"])
+            elif op == "distance":
+                n.thresh = float(p["thresh"])
+                n.max_dist = float(p["max"])
+                n.inside = bool(p["inside"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Mask"])
+            elif op == "bevel":
+                n.dist = float(p["dist"])
+                n.smooth = float(p["smooth"])
+                n.thresh = float(p["thresh"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Mask"])
+            elif op == "edge_detect":
+                n.width = float(p["width"])
+                n.roundness = float(p["roundness"])
+                n.tol = float(p["tol"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "transform":
+                n.tile_x = float(p["tile_x"])
+                n.tile_y = float(p["tile_y"])
+                n.off_x = float(p["off_x"])
+                n.off_y = float(p["off_y"])
+                n.rot = float(p["rot"])
+                n.wrap_override = p.get("wrap", "inherit")
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "quantize":
+                n.steps = int(p["steps"])
+                n.smooth = float(p["smooth"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "auto_levels":
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "hist_range":
+                n.pos = float(p["pos"])
+                n.range = float(p["range"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "pow":
+                n.exp = float(p["exp"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "clamp":
+                n.lo = float(p["lo"])
+                n.hi = float(p["hi"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["In"])
+            elif op == "hsl":
+                n.h = float(p["h"])
+                n.s = float(p["s"])
+                n.l = float(p["l"])
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Color"])
+            elif op == "extract":
+                n.ch = p["ch"]
+                if p["src"] in out_sockets:
+                    tree.links.new(out_sockets[p["src"]], n.inputs["Color"])
+            elif op == "rgb_merge":
+                _apply_valref_to_socket(tree, n.inputs["R"], p["r"], out_sockets)
+                _apply_valref_to_socket(tree, n.inputs["G"], p["g"], out_sockets)
+                _apply_valref_to_socket(tree, n.inputs["B"], p["b"], out_sockets)
             elif op == "levels":
                 n.in_lo = float(p["in_lo"])
                 n.in_hi = float(p["in_hi"])
