@@ -534,6 +534,10 @@ class BSUB_PT_panel(bpy.types.Panel):
         mat_box = layout.box()
         mat_box.label(text="Material & PBR Export", icon="MATERIAL")
         mat_box.prop(tree, "export_res", text="Resolution")
+        row = mat_box.row(align=True)
+        row.prop(tree, "contact_ao", text="Contact AO", slider=True)
+        if tree.contact_ao > 0.001:
+            row.prop(tree, "contact_ao_dist", text="Dist")
         mat_box.prop(tree, "linked_material", text="")
         row = mat_box.row(align=True)
         row.operator("bsub.create_material", text="Create Material", icon="MATERIAL_DATA")

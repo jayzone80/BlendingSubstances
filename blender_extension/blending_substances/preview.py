@@ -387,6 +387,51 @@ def _poll_active_node_timer() -> float | None:
     return 0.08
 
 
+from bpy.app.handlers import persistent
+
+
+@persistent
+def _on_load_post(_dummy=None) -> None:
+    """Clear stale caches and auto-hydrate all saved BSubNodeTree graphs when any .blend opens."""
+    from . import dsl_sync
+    from .bridge import clear_sessions
+    from .material_link import clear_material_upload_cache
+
+    clear_preview_caches()
+    clear_material_upload_cache()
+    clear_sessions()
+
+    for tree in bpy.data.node_groups:
+        if getattr(tree, "bl_idname", "") != "BSubNodeTree" or len(tree.nodes) == 0:
+            continue
+        try:
+            tree.use_fake_user = True
+            res = int(getattr(tree, "preview_res", "512"))
+            dsl_sync.sync_from_tree_and_eval(tree, res_override=res, force_material_upload=True)
+            fp = getattr(tree, "dsl_filepath", "")
+            src = dsl_sync.serialize_tree_to_dsl(tree, include_layout=True)
+            mark_hot_reload_synced(tree.name, fp, src)
+        except Exception as exc:
+            tree.last_error = f"Auto-hydrate: {exc}"
+
+
+@persistent
+def _on_render_pre(_dummy=None) -> None:
+    """Ensure all BSubNodeTrees are hydrated before any Cycles/EEVEE render (including CLI renders)."""
+    from . import dsl_sync
+
+    for tree in bpy.data.node_groups:
+        if getattr(tree, "bl_idname", "") != "BSubNodeTree" or len(tree.nodes) == 0:
+            continue
+        try:
+            eng = get_session(tree.name)
+            if eng.get_channel_hash("@albedo") == 0:
+                res = int(getattr(tree, "preview_res", "512"))
+                dsl_sync.sync_from_tree_and_eval(tree, res_override=res, force_material_upload=True)
+        except Exception as exc:
+            tree.last_error = f"Pre-render hydrate: {exc}"
+
+
 def clear_preview_caches() -> None:
     global _IMG_SHADER, _COL_SHADER, _IMG_BATCH, _COL_BATCH
     _GPU_THUMB_CACHE.clear()
@@ -407,11 +452,19 @@ def register_preview_handlers() -> None:
     if not _TIMER_REGISTERED:
         _TIMER_REGISTERED = True
         bpy.app.timers.register(_poll_active_node_timer, first_interval=0.2, persistent=True)
+    if _on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_on_load_post)
+    if _on_render_pre not in bpy.app.handlers.render_pre:
+        bpy.app.handlers.render_pre.append(_on_render_pre)
 
 
 def unregister_preview_handlers() -> None:
     global _DRAW_HANDLER, _TIMER_REGISTERED
     _TIMER_REGISTERED = False
+    if _on_load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load_post)
+    if _on_render_pre in bpy.app.handlers.render_pre:
+        bpy.app.handlers.render_pre.remove(_on_render_pre)
     if _DRAW_HANDLER is not None:
         try:
             bpy.types.SpaceNodeEditor.draw_handler_remove(_DRAW_HANDLER, "WINDOW")

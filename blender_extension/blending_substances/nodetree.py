@@ -220,6 +220,7 @@ class BSubNodeTree(bpy.types.NodeTree):
     dsl_filepath: StringProperty(
         name="DSL File",
         subtype="FILE_PATH",
+        options={"PATH_SUPPORTS_BLEND_RELATIVE"},
         description="External .bsub file path watched for automatic hot-reloading",
         default="",
     )
@@ -227,6 +228,23 @@ class BSubNodeTree(bpy.types.NodeTree):
         name="Hot Reload DSL",
         description="Automatically reload when the .bsub file on disk or linked Text datablock changes",
         default=True,
+    )
+    contact_ao: FloatProperty(
+        name="Contact AO",
+        description="3D Cycles/EEVEE geometry Ambient Occlusion darkening in corners and contact creases",
+        default=0.0,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+        update=_on_tree_prop_update,
+    )
+    contact_ao_dist: FloatProperty(
+        name="AO Dist (m)",
+        description="Ray distance (meters) for 3D geometry Contact AO",
+        default=0.55,
+        min=0.05,
+        soft_max=2.5,
+        update=_on_tree_prop_update,
     )
     linked_material: PointerProperty(
         name="Target Material",

@@ -1,0 +1,42 @@
+bsub tarnished_gold res=512 tile=1,1 depth=0.012 wrap=xy normal=gl seed=505
+
+# Subtle hand-hammered antique gold micro-facets + fine cast grain
+hammer_cells = voronoi scale=12,12 jitter=0.85 mode=f1 seed=505
+hammer_dents = levels hammer_cells in=0.05..0.85 out=0.25..0.78 gamma=0.85
+fine_metal   = fbm scale=32,32 oct=4 lac=2 gain=0.55 seed=515
+
+# Multi-style Grunge: oily handling smudges, micro-scratches, and antique crevice tarnish
+gold_smudges   = grunge smudges scale=3 balance=0.50 contrast=0.50 detail=0.60 seed=525
+gold_scratches = grunge scratches scale=6 balance=0.46 contrast=0.68 detail=0.35 seed=535
+tarnish_raw    = grunge dirt scale=4 balance=0.40 contrast=0.58 detail=0.55 seed=545
+
+# Height: gentle hammered dimples + fine cast micro-grain + subtle hairline scratches
+h_hammer = blend hammer_dents fine_metal mode=overlay str=0.22
+height   = blend h_hammer gold_scratches mode=sub str=0.08
+
+# Curvature & AO to catch bright rubbed gold peaks and darker recessed tarnish
+curv       = curvature height rad=2.4 str=1.35
+ao         = hbao height rad=0.05 str=1.15 dirs=8
+ao_inv     = invert ao
+rubbed     = hist_scan curv pos=0.36 contrast=0.72
+tarnish_ao = blend tarnish_raw ao_inv mode=screen str=0.55
+tarnish    = hist_scan tarnish_ao pos=0.42 contrast=0.64
+
+# Rich antique 22k gold albedo (warm golden-bronze in tarnish, gleaming bright gold on rubbed peaks)
+gold_base     = grad_map gold_smudges #9c7227@0.0 #c99c3c@0.42 #e8c35f@0.78 #f6da84@1.0
+gold_scratched = blend gold_base #fae59e mode=copy str=0.45 mask=gold_scratches
+gold_rubbed   = blend gold_scratched #f8e08e mode=copy str=0.32 mask=rubbed
+albedo        = blend gold_rubbed #4d3b1c mode=copy str=0.62 mask=tarnish
+
+# Metallic: gleaming bare gold (0.94..1.0), slightly oxidized bronze-tarnish (0.62) in dirt pockets
+metal_clean = mix 0.94 1.0 by=gold_scratches
+metal       = blend metal_clean 0.62 mode=copy str=0.75 mask=tarnish
+
+# Roughness: glossy gold base broken up by oily smudges (0.14..0.38), crisp scratches (0.12), satin tarnish (0.58)
+rough_base = levels gold_smudges in=0.10..0.90 out=0.16..0.38 gamma=1.0
+rough_var  = blend rough_base fine_metal mode=overlay str=0.16
+rough_scr  = blend rough_var 0.11 mode=copy str=0.65 mask=gold_scratches
+rough_rub  = blend rough_scr 0.14 mode=copy str=0.45 mask=rubbed
+rough      = blend rough_rub 0.58 mode=copy str=0.72 mask=tarnish
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao

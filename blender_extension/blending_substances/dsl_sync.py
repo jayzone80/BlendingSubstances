@@ -498,6 +498,8 @@ def apply_dsl_to_tree(
     preserve_existing_layout: bool = False,
 ):
     """Parse `.bsub` DSL via Rust engine, rebuild `tree` as a pure view, compile, and sync material."""
+    # Ensure Blender never purges this custom NodeTree on .blend save!
+    tree.use_fake_user = True
     engine = get_session(tree.name)
     ast = engine.parse_dsl_ast(dsl)
 
@@ -854,6 +856,7 @@ def sync_from_tree_and_eval(
 ):
     """Serialize `tree` -> `.bsub` Text datablock -> Rust eval -> live Principled BSDF."""
     try:
+        tree.use_fake_user = True
         dsl = serialize_tree_to_dsl(tree, include_layout=True)
         txt = _ensure_dsl_text(tree)
         if txt.as_string() != dsl:

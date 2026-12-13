@@ -204,14 +204,68 @@ def ensure_linked_material(
     ao_mix.inputs["Factor"].default_value = 0.85
     rgba_inputs = [s for s in ao_mix.inputs if s.type == "RGBA"]
     rgba_outputs = [s for s in ao_mix.outputs if s.type == "RGBA"]
+    color_out = n_albedo.outputs["Color"]
     if len(rgba_inputs) >= 2 and rgba_outputs:
         link_once(n_albedo.outputs["Color"], rgba_inputs[0])
         link_once(n_ao.outputs["Color"], rgba_inputs[1])
-        link_once(rgba_outputs[0], bsdf.inputs["Base Color"])
-    else:
-        link_once(n_albedo.outputs["Color"], bsdf.inputs["Base Color"])
+        color_out = rgba_outputs[0]
 
-    link_once(n_rough.outputs["Color"], bsdf.inputs["Roughness"])
+    # Optional 3D Geometry Contact AO (grounds room corners, pedestal bases & crevices in Cycles/EEVEE)
+    contact_ao = float(getattr(tree, "contact_ao", 0.0))
+    contact_ao_dist = float(getattr(tree, "contact_ao_dist", 0.55))
+    rough_out = n_rough.outputs["Color"]
+
+    if contact_ao > 0.001:
+        geo_ao = get_or_new("ShaderNodeAmbientOcclusion", "BSub_GeoAO", (-460, 680))
+        geo_ao.samples = 16
+        geo_ao.only_local = False
+        geo_ao.inputs["Distance"].default_value = contact_ao_dist
+        # Warm dusty tint in deep contact corners instead of dead flat black
+        geo_ao.inputs["Color"].default_value = (1.0, 0.96, 0.90, 1.0)
+
+        ao_pow = get_or_new("ShaderNodeMath", "BSub_GeoAOContrast", (-240, 680))
+        ao_pow.operation = "POWER"
+        ao_pow.use_clamp = True
+        ao_pow.inputs[1].default_value = 2.1
+        link_once(geo_ao.outputs["AO"], ao_pow.inputs[0])
+
+        cao_mix = get_or_new("ShaderNodeMix", "BSub_ContactAOMix", (60, 340))
+        cao_mix.data_type = "RGBA"
+        cao_mix.blend_type = "MULTIPLY"
+        cao_mix.clamp_result = True
+        cao_mix.inputs["Factor"].default_value = contact_ao
+        c_ins = [s for s in cao_mix.inputs if s.type == "RGBA"]
+        c_outs = [s for s in cao_mix.outputs if s.type == "RGBA"]
+        if len(c_ins) >= 2 and c_outs:
+            link_once(color_out, c_ins[0])
+            link_once(ao_pow.outputs["Value"], c_ins[1])
+            color_out = c_outs[0]
+
+        # Also subtly raise roughness in deep occluded corners so corners look dusty & matte
+        ao_inv = get_or_new("ShaderNodeMath", "BSub_GeoAOInv", (-240, -140))
+        ao_inv.operation = "SUBTRACT"
+        ao_inv.use_clamp = True
+        ao_inv.inputs[0].default_value = 1.0
+        link_once(ao_pow.outputs["Value"], ao_inv.inputs[1])
+
+        r_mix = get_or_new("ShaderNodeMix", "BSub_ContactAORough", (40, -140))
+        r_mix.data_type = "FLOAT"
+        r_mix.clamp_result = True
+        f_ins = [s for s in r_mix.inputs if s.type == "VALUE"]
+        f_outs = [s for s in r_mix.outputs if s.type == "VALUE"]
+        if len(f_ins) >= 3 and f_outs:
+            r_scale = get_or_new("ShaderNodeMath", "BSub_GeoAORoughAmt", (-100, -140))
+            r_scale.operation = "MULTIPLY"
+            r_scale.use_clamp = True
+            r_scale.inputs[1].default_value = contact_ao * 0.55
+            link_once(ao_inv.outputs["Value"], r_scale.inputs[0])
+            link_once(r_scale.outputs["Value"], f_ins[0])
+            link_once(n_rough.outputs["Color"], f_ins[1])
+            f_ins[2].default_value = 0.92
+            rough_out = f_outs[0]
+
+    link_once(color_out, bsdf.inputs["Base Color"])
+    link_once(rough_out, bsdf.inputs["Roughness"])
     link_once(n_metal.outputs["Color"], bsdf.inputs["Metallic"])
 
     norm_map = get_or_new("ShaderNodeNormalMap", "BSub_NormalMap", (-100, -680))

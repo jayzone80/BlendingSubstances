@@ -1,0 +1,106 @@
+bsub dungeon_stone_trim res=512 tile=2,2 depth=0.075 wrap=x normal=gl seed=707
+
+# =============================================================================
+# Horizontally-tileable (wrap=x) 4-Band Medieval Dungeon Stone Trim Sheet
+# Blender UV V bands (top to bottom):
+#   V 0.75..1.00 (engine y 0.00..0.25): Band 1 - Arch Voussoir / Cornice Blocks
+#   V 0.65..0.75 (engine y 0.25..0.35): Band 2 - Carved Stone Dentil Collar Strip
+#   V 0.35..0.65 (engine y 0.35..0.65): Band 3 - Carved Rune / X-Relief Pedestal Panels
+#   V 0.00..0.35 (engine y 0.65..1.00): Band 4 - Stepped Molding & Pillar Shaft Courses
+# =============================================================================
+
+# Clean band masks (strictly non-overlapping in Y!)
+b1_mask = shape box size=1.0,0.236 pos=0.5,0.125 bevel=0.008
+b2_mask = shape box size=1.0,0.086 pos=0.5,0.300 bevel=0.006
+b3_mask = shape box size=1.0,0.286 pos=0.5,0.500 bevel=0.008
+b4_mask = shape box size=1.0,0.336 pos=0.5,0.825 bevel=0.008
+
+# Band 1 (V 0.75..1.00): Heavy beveled arch voussoir / cornice blocks (6 across X)
+b1_blocks, b1_id_raw = tile_grid rows=4 cols=6 stagger=0.0 gap=0.006 bevel=0.014 rand_h=0.14 tilt=0.035 seed=711
+b1_h                 = blend b1_blocks b1_mask mode=mul str=1.0
+b1_id                = blend b1_id_raw b1_mask mode=mul str=1.0
+
+# Band 2 (V 0.65..0.75): Crisp repeating carved dentil collar blocks (14 across X)
+b2_dentils, b2_id_raw = tile_grid rows=10 cols=14 stagger=0.0 gap=0.005 bevel=0.008 rand_h=0.10 tilt=0.02 seed=743
+b2_h                  = blend b2_dentils b2_mask mode=mul str=1.0
+b2_id                 = blend b2_id_raw b2_mask mode=mul str=1.0
+
+# Band 3 (V 0.35..0.65, centered at y=0.50): Carved stone pedestal panels with bold X/chevron relief!
+b3_panels, b3_id_raw = tile_grid rows=3 cols=4 stagger=0.0 gap=0.008 bevel=0.016 rand_h=0.06 tilt=0.015 seed=727
+# Recessed inner panel frame centered cleanly at y=0.50
+b3_inner_box   = shape box size=0.72,0.72 pos=0.5,0.5 bevel=0.06
+b3_recess_grid, b3_rid = tile_sampler b3_inner_box mask=b3_mask rows=3 cols=4 stagger=0.0 scale=0.92 scale_rand=0.0 pos_rand=0.0 rot=0 rot_rand=0.0 h_rand=0.0 mask_thresh=0.5 mode=max seed=728
+b3_recessed    = blend b3_panels b3_recess_grid mode=sub str=0.28
+# Bold raised carved X + center diamond rune stamped dead-center in each of the 4 panels!
+rune_bar_a     = shape box size=0.14,0.68 pos=0.5,0.5 bevel=0.04 rot=45
+rune_bar_b     = shape box size=0.14,0.68 pos=0.5,0.5 bevel=0.04 rot=-45
+rune_x         = blend rune_bar_a rune_bar_b mode=max str=1.0
+rune_dia       = shape polygon size=0.38,0.38 pos=0.5,0.5 bevel=0.06 rot=45 sides=4
+rune_motif     = blend rune_x rune_dia mode=max str=1.0
+rune_grid, rune_id = tile_sampler rune_motif mask=b3_mask rows=3 cols=4 stagger=0.0 scale=0.68 scale_rand=0.0 pos_rand=0.0 rot=0 rot_rand=0.0 h_rand=0.04 mask_thresh=0.5 mode=max seed=721
+b3_carved      = blend b3_recessed rune_grid mode=add str=0.30
+b3_h           = blend b3_carved b3_mask mode=mul str=1.0
+b3_id          = blend b3_id_raw b3_mask mode=mul str=1.0
+
+# Band 4 (V 0.00..0.35): Stepped architectural stone molding ledges + pillar shaft course
+b4_rib_a       = shape box size=1.0,0.088 pos=0.5,0.708 bevel=0.012
+b4_rib_b       = shape box size=1.0,0.105 pos=0.5,0.825 bevel=0.014
+b4_rib_c       = shape box size=1.0,0.088 pos=0.5,0.942 bevel=0.012
+b4_ribs_ab     = blend b4_rib_a b4_rib_b mode=max str=1.0
+b4_ribs        = blend b4_ribs_ab b4_rib_c mode=max str=1.0
+b4_joints, b4_id_raw = tile_grid rows=6 cols=4 stagger=0.5 gap=0.006 bevel=0.012 rand_h=0.10 tilt=0.02 seed=733
+b4_h_raw       = blend b4_ribs b4_joints mode=mul str=1.0
+b4_h           = blend b4_h_raw b4_mask mode=mul str=1.0
+b4_id          = blend b4_id_raw b4_mask mode=mul str=1.0
+
+# Combine all 4 bands + gentle organic stone chipping & carved granite surface
+trim_12      = blend b1_h b2_h mode=max str=1.0
+trim_34      = blend b3_h b4_h mode=max str=1.0
+trim_clean   = blend trim_12 trim_34 mode=max str=1.0
+
+chip_noise   = fbm scale=9,9 oct=4 lac=2 gain=0.55 seed=751
+trim_chipped = slope_blur trim_clean by=chip_noise str=0.0038 samples=7 mode=min
+rock_planes  = fbm scale=8,8 oct=4 lac=2 gain=0.58 seed=757
+stone_grain  = fbm scale=22,22 oct=4 lac=2 gain=0.58 seed=761
+bed_h        = levels stone_grain in=0.15..0.85 out=0.24..0.34 gamma=1.0
+h_base, trim_mask = height_blend bed_h trim_chipped offset=0.0 contrast=0.88
+h_hewn       = blend h_base rock_planes mode=overlay str=0.34 mask=trim_mask
+height       = blend h_hewn stone_grain mode=overlay str=0.38 mask=trim_mask
+
+# Curvature edge highlights & deep carved AO
+curv      = curvature height rad=2.3 str=1.20
+edge_wear = hist_scan curv pos=0.36 contrast=0.74
+ao        = hbao height rad=0.052 str=1.25 dirs=8
+
+# Unified moody dungeon stone palette (matches dungeon_stone_wall!) + heavy grunge dirt & streaks
+trim_dirt    = grunge dirt scale=4 balance=0.52 contrast=0.56 detail=0.68 seed=771
+trim_streaks = grunge streaks scale=4 balance=0.48 contrast=0.52 detail=0.50 seed=781
+trim_grunge  = blend trim_dirt trim_streaks mode=overlay str=0.50
+ao_inv       = invert ao
+dirt_ao      = blend trim_grunge ao_inv mode=screen str=0.45
+dirt_mask    = hist_scan dirt_ao pos=0.48 contrast=0.58
+dirt_col     = grad_map trim_dirt #1c1814@0.0 #2f271f@0.55 #42382c@1.0
+
+id_12        = blend b1_id b2_id mode=max str=1.0
+id_34        = blend b3_id b4_id mode=max str=1.0
+trim_id      = blend id_12 id_34 mode=max str=1.0
+stone_base   = grad_map trim_id #3e4043@0.0 #51504b@0.42 #656158@0.78 #777166@1.0
+stone_grn    = blend stone_base stone_grain mode=overlay str=0.22
+stone_dirt   = blend stone_grn dirt_col mode=copy str=0.54 mask=dirt_mask
+stone_worn   = blend stone_dirt #9e998e mode=copy str=0.24 mask=edge_wear
+
+# Subtle moss nestled in dark carved crevices
+moss_patch  = fbm scale=6,6 oct=3 lac=2 gain=0.55 seed=791
+moss_raw    = blend ao_inv moss_patch mode=mul str=1.0
+moss_mask   = hist_scan moss_raw pos=0.70 contrast=0.76
+stone_mossy = blend stone_worn #324a1b mode=copy str=0.52 mask=moss_mask
+albedo      = mix #21201d stone_mossy by=trim_mask
+
+# Grunge-modulated stone roughness (satin worn edges + matte grime pockets)
+rough_base  = levels stone_grain in=0.15..0.85 out=0.48..0.76 gamma=1.0
+rough_gr    = blend rough_base 0.88 mode=copy str=0.54 mask=dirt_mask
+rough_edge  = blend rough_gr 0.36 mode=copy str=0.30 mask=edge_wear
+rough_moss  = blend rough_edge 0.86 mode=copy str=0.65 mask=moss_mask
+rough       = mix 0.92 rough_moss by=trim_mask
+
+out albedo=albedo height=height rough=rough metal=0 ao=ao

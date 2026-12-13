@@ -1,0 +1,117 @@
+bsub dungeon_flagstones res=512 tile=2,2 depth=0.055 wrap=xy normal=gl seed=808
+
+# =============================================================================
+# Bold Multi-Scale Medieval Polygonal Flagstones with Grunge Dirt & Damp Puddles
+# Large confident polygonal flagstones with occasional smaller fitted cobbles,
+# heavy grunge dirt/soot weathering, rough granite texture, and damp moonlight sheen!
+# =============================================================================
+
+# 1. Larger bolder dual-scale Voronoi (3x3 primary flagstones, ~22% subdivided by 6x6 cobbles)
+big_edge    = voronoi scale=3,3 jitter=0.84 mode=edge seed=808
+big_id      = voronoi scale=3,3 jitter=0.84 mode=id seed=808
+small_edge  = voronoi scale=6,6 jitter=0.84 mode=edge seed=819
+
+# Only ~22% of large cells split into smaller companion stones (solid, never shattered!)
+split_mask  = hist_scan big_id pos=0.78 contrast=0.99
+sub_edges   = blend big_edge small_edge mode=min str=1.0
+multi_edges = mix big_edge sub_edges by=split_mask
+
+# Gentle organic hand-laid warp + tight mortar seams
+shape_warp  = fbm scale=4,4 oct=3 lac=2 gain=0.52 seed=812
+edges_warp  = warp multi_edges by=shape_warp str=0.009
+raw_islands = hist_scan edges_warp pos=0.968 contrast=0.99
+
+# Subtle corner rounding so stones feel worn & medieval while staying tightly fitted
+eroded      = distance raw_islands thresh=0.5 max=0.018 inside=1
+cores       = hist_scan eroded pos=0.08 contrast=0.98
+dilated     = distance cores thresh=0.5 max=0.017 inside=0
+all_islands = hist_scan dilated pos=0.90 contrast=0.98
+
+# 2. Per-stone Flood Fill ID + random 3D tilt across all stones
+stone_id     = flood_fill all_islands thresh=0.5 mode=id seed=818
+stone_tilt   = flood_fill all_islands thresh=0.5 mode=rand_grad seed=828
+
+# Sculpted bevels + subtle random height & tilt + natural rock-edge chipping
+stone_bevel  = bevel all_islands dist=0.015 smooth=0.78 thresh=0.5
+stone_dome   = levels stone_bevel in=0.45..1.0 out=0.0..0.90 gamma=0.66
+stone_rand_h = levels stone_id in=0.0..1.0 out=0.82..1.0 gamma=1.0
+stone_h_base = blend stone_dome stone_rand_h mode=mul str=1.0
+tilt_range   = levels stone_tilt in=0.0..1.0 out=0.90..1.0 gamma=1.0
+stone_tilted = blend stone_h_base tilt_range mode=mul str=1.0
+
+chip_noise     = fbm scale=12,12 oct=4 lac=2 gain=0.56 seed=838
+stones_chipped = slope_blur stone_tilted by=chip_noise str=0.0032 samples=7 mode=min
+
+# 3. Bold multi-scale sculpted granite surface noise (broad rock planes + coarse/fine pitting!)
+rock_planes    = fbm scale=6,6 oct=4 lac=2 gain=0.58 seed=844
+granite_coarse = fbm scale=16,16 oct=5 lac=2 gain=0.62 seed=848
+granite_fine   = fbm scale=42,42 oct=3 lac=2 gain=0.60 seed=858
+floor_dirt     = grunge dirt scale=4 balance=0.52 contrast=0.58 detail=0.78 seed=868
+floor_smudges  = grunge smudges scale=3 balance=0.48 contrast=0.50 detail=0.60 seed=869
+mineral_raw    = fbm scale=10,14 oct=4 lac=2 gain=0.58 seed=872
+mineral_flecks = hist_scan mineral_raw pos=0.22 contrast=0.72
+
+stone_relief   = blend granite_coarse granite_fine mode=overlay str=0.55
+stone_pitted   = blend stone_relief floor_dirt mode=overlay str=0.42
+stone_hewn     = blend stones_chipped rock_planes mode=overlay str=0.44
+stone_h        = blend stone_hewn stone_pitted mode=overlay str=0.46
+
+# 4. Tight dark earthy joints + damp dungeon moss tucked in crevices
+soil_noise = fbm scale=18,18 oct=4 lac=2 gain=0.55 seed=878
+soil_h     = levels soil_noise in=0.15..0.85 out=0.34..0.46 gamma=1.0
+gap_dist   = distance all_islands thresh=0.5 max=0.016 inside=1
+gap_inv    = invert gap_dist
+moss_patch = fbm scale=4,4 oct=4 lac=2 gain=0.55 seed=888
+moss_raw   = blend gap_inv moss_patch mode=mul str=1.0
+moss_mask  = hist_scan moss_raw pos=0.34 contrast=0.80
+moss_fluff = fbm scale=32,32 oct=3 lac=2 gain=0.55 seed=898
+moss_h     = levels moss_fluff in=0.1..0.9 out=0.36..0.48 gamma=1.0
+bed_h      = mix soil_h moss_h by=moss_mask
+
+# Height-blend stones tightly over dark crevice bed + flat glossy dungeon puddles
+h_dry, stone_mask = height_blend bed_h stone_h offset=0.0 contrast=0.90
+puddle_noise      = fbm scale=2,2 oct=3 lac=2 gain=0.52 seed=902
+puddle_zone       = hist_scan puddle_noise pos=0.34 contrast=0.66
+low_areas         = levels h_dry in=0.24..0.54 out=1.0..0.0 gamma=1.1
+puddle_raw        = blend puddle_zone low_areas mode=mul str=1.0
+puddle_mask       = hist_scan puddle_raw pos=0.50 contrast=0.86
+height            = mix h_dry 0.44 by=puddle_mask
+
+# Curvature rim highlights & tight crevice AO
+curv      = curvature height rad=2.1 str=1.15
+edge_wear = hist_scan curv pos=0.36 contrast=0.72
+ao        = hbao height rad=0.044 str=1.20 dirs=8
+ao_inv    = invert ao
+
+# Rich Grunge Dirt Mask (clumped floor grime + crevice dirt buildup!)
+dirt_ao    = blend floor_dirt ao_inv mode=screen str=0.45
+dirt_mask  = hist_scan dirt_ao pos=0.46 contrast=0.58
+dirt_col   = grad_map floor_smudges #1c1712@0.0 #2e251c@0.55 #3f3427@1.0
+
+# Water stains grunge for damp-vs-dry roughness breakup
+damp_stains = grunge water_stains scale=4 balance=0.44 contrast=0.50 detail=0.50 seed=912
+damp_rough  = blend damp_stains puddle_zone mode=screen str=0.55
+
+# Moody weathered castle granite + heavy grunge dirt weathering + subtle pale flecks
+stone_col_base = grad_map stone_id #464746@0.0 #575652@0.38 #69665f@0.75 #7a766c@1.0
+stone_col_grn  = blend stone_col_base stone_relief mode=overlay str=0.36
+stone_col_min  = blend stone_col_grn #a8a59c mode=copy str=0.18 mask=mineral_flecks
+stone_col_dirt = blend stone_col_min dirt_col mode=copy str=0.54 mask=dirt_mask
+stone_col_worn = blend stone_col_dirt #9e9b92 mode=copy str=0.20 mask=edge_wear
+soil_col       = grad_map soil_noise #181613@0.0 #292520@1.0
+moss_col       = grad_map moss_fluff #1d3212@0.0 #36561b@0.55 #547426@1.0
+bed_col        = mix soil_col moss_col by=moss_mask
+albedo_dry     = mix bed_col stone_col_worn by=stone_mask
+albedo_damp    = blend albedo_dry #24292e mode=mul str=0.30 mask=puddle_zone
+albedo         = blend albedo_damp #181f26 mode=copy str=0.32 mask=puddle_mask
+
+# Roughness: worn stone (0.50..0.78) -> dusty matte dirt (0.88) -> damp sheen (0.24) -> glossy puddles (0.04)
+stone_rough_base = levels stone_pitted in=0.15..0.85 out=0.50..0.78 gamma=1.0
+stone_rough_dirt = blend stone_rough_base 0.88 mode=copy str=0.55 mask=dirt_mask
+stone_rough_edge = blend stone_rough_dirt 0.38 mode=copy str=0.28 mask=edge_wear
+bed_rough        = mix 0.90 0.84 by=moss_mask
+rough_dry        = mix bed_rough stone_rough_edge by=stone_mask
+rough_damp       = blend rough_dry 0.24 mode=copy str=0.58 mask=damp_rough
+rough            = mix rough_damp 0.04 by=puddle_mask
+
+out albedo=albedo height=height rough=rough metal=0 ao=ao

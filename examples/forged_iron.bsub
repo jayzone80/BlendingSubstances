@@ -1,0 +1,44 @@
+bsub forged_iron res=512 tile=1,1 depth=0.025 wrap=xy normal=gl seed=909
+
+# Hand-hammered blacksmith wrought-iron dimples + pitted forged grain
+hammer_vor   = voronoi scale=14,14 jitter=0.88 mode=f1 seed=909
+hammer_dents = levels hammer_vor in=0.05..0.85 out=0.22..0.82 gamma=0.82
+forge_pit    = fbm scale=26,26 oct=4 lac=2 gain=0.58 seed=919
+
+# Multi-style Grunge: oily forge soot smudges, bright wear scratches, and flaky rust pockets
+iron_smudges   = grunge smudges scale=4 balance=0.50 contrast=0.50 detail=0.60 seed=929
+iron_scratches = grunge scratches scale=6 balance=0.45 contrast=0.65 detail=0.35 seed=939
+rust_dirt      = grunge dirt scale=5 balance=0.44 contrast=0.62 detail=0.65 seed=949
+
+# Height: hammered dimples + rough forge scale + carved wear scratches
+h_hammer = blend hammer_dents forge_pit mode=overlay str=0.28
+h_pitted = blend h_hammer rust_dirt mode=sub str=0.08
+height   = blend h_pitted iron_scratches mode=sub str=0.06
+
+# Curvature highlights on hammered ridges + AO in hammer pits
+curv      = curvature height rad=2.2 str=1.35
+ao        = hbao height rad=0.045 str=1.20 dirs=8
+ao_inv    = invert ao
+edge_shine = hist_scan curv pos=0.34 contrast=0.74
+rust_ao   = blend rust_dirt ao_inv mode=screen str=0.45
+rust_mask = hist_scan rust_ao pos=0.48 contrast=0.72
+
+# Dark blackened wrought-iron albedo with warm rust oxidation & bright scraped steel
+iron_base    = grad_map iron_smudges #1c1f23@0.0 #2b3036@0.48 #3e444d@0.85 #525964@1.0
+iron_edge    = blend iron_base #747d88 mode=copy str=0.40 mask=edge_shine
+iron_scratch = blend iron_edge #8e97a3 mode=copy str=0.55 mask=iron_scratches
+rust_col     = grad_map rust_dirt #3d1d0e@0.0 #633015@0.55 #8a4921@1.0
+albedo       = mix iron_scratch rust_col by=rust_mask
+
+# Metallic: true dark iron (0.86..0.95) dropping sharply to matte oxide (0.18) on rust patches
+metal_bare = mix 0.86 0.95 by=iron_scratches
+metal      = mix metal_bare 0.18 by=rust_mask
+
+# Roughness: hammered wrought iron (0.28..0.52) with smudges, glossy scratches (0.18), crusty rust (0.84)
+rough_base = levels iron_smudges in=0.10..0.90 out=0.28..0.52 gamma=1.0
+rough_pit  = blend rough_base forge_pit mode=overlay str=0.20
+rough_edge = blend rough_pit 0.22 mode=copy str=0.45 mask=edge_shine
+rough_scr  = blend rough_edge 0.16 mode=copy str=0.65 mask=iron_scratches
+rough      = mix rough_scr 0.84 by=rust_mask
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao
