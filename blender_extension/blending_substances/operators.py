@@ -447,6 +447,94 @@ class BSUB_OT_assign_material(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class BSUB_OT_save_diagnostic_grid(bpy.types.Operator):
+    """Export a PNG with a 0.0-1.0 diagnostic UV coordinate grid & ruler baked over a BSub channel or any Blender Image."""
+
+    bl_idname = "bsub.save_diagnostic_grid"
+    bl_label = "Save 0-1 Grid PNG"
+    bl_description = "Save a PNG with a 0..1 coordinate grid & ruler overlay for reading exact UV/trim/decal rects"
+
+    filepath: StringProperty(name="Filepath", subtype="FILE_PATH", default="")
+    image_name: StringProperty(
+        name="Blender Image",
+        description="Optional bpy.data.images name (if set, overlays grid on this external image instead of a BSub graph)",
+        default="",
+    )
+    tree_name: StringProperty(name="Node Tree", default="")
+    channel: StringProperty(name="Channel", default="@albedo")
+    res: IntProperty(name="Resolution", default=1024, min=128, max=4096)
+    steps: IntProperty(name="Grid Divisions", default=10, min=2, max=20)
+
+    def invoke(self, context, event):
+        if not self.filepath:
+            space = getattr(context, "space_data", None)
+            tree = getattr(space, "node_tree", None) if space else None
+            base = self.image_name or (tree.material_name if tree else "diagnostic")
+            self.filepath = f"//{base}_uv_grid.png"
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        import array
+
+        out_path = bpy.path.abspath(self.filepath)
+        if not out_path:
+            self.report({"ERROR"}, "No output filepath specified")
+            return {"CANCELLED"}
+
+        if self.image_name:
+            img = bpy.data.images.get(self.image_name)
+            if img is None or not img.has_data or img.size[0] == 0 or img.size[1] == 0:
+                self.report({"ERROR"}, f"Image '{self.image_name}' not found or has no pixels")
+                return {"CANCELLED"}
+            w, h = int(img.size[0]), int(img.size[1])
+            try:
+                import numpy as np
+
+                buf = np.empty(w * h * 4, dtype=np.float32)
+                img.pixels.foreach_get(buf)
+            except ImportError:
+                buf = array.array("f", [0.0]) * (w * h * 4)
+                img.pixels.foreach_get(buf)
+            engine = get_session("__diag__")
+            engine.overlay_uv_grid_rgba_f32(buf, w, h, major_steps=self.steps, bottom_up=True)
+            engine.write_rgba_f32_png(out_path, buf, w, h, bottom_up=True)
+            self.report({"INFO"}, f"Saved diagnostic 0-1 grid for image '{img.name}' -> {out_path}")
+            return {"FINISHED"}
+
+        # Otherwise render from a BSubNodeTree
+        tree = bpy.data.node_groups.get(self.tree_name) if self.tree_name else None
+        if tree is None:
+            space = getattr(context, "space_data", None)
+            if space and getattr(space, "tree_type", "") == "BSubNodeTree":
+                tree = space.node_tree
+        if tree is None:
+            tree = next(
+                (ng for ng in bpy.data.node_groups if ng.bl_idname == "BSubNodeTree"),
+                None,
+            )
+        if tree is None:
+            self.report({"ERROR"}, "No BlendingSubstances node tree or image specified")
+            return {"CANCELLED"}
+
+        engine = get_session(tree.name)
+        ch = self.channel or "@albedo"
+        if engine.get_channel_hash(ch) == 0:
+            dsl = serialize_tree_to_dsl(tree, include_layout=True)
+            engine.eval_dsl(dsl, res_override=self.res)
+        rgba = engine.get_preview_rgba_f32(
+            channel=ch,
+            target_size=self.res,
+            flip_y=True,
+            encode_srgb_color=True,
+            tile_2x2=False,
+        )
+        engine.overlay_uv_grid_rgba_f32(rgba, self.res, self.res, major_steps=self.steps, bottom_up=True)
+        engine.write_rgba_f32_png(out_path, rgba, self.res, self.res, bottom_up=True)
+        self.report({"INFO"}, f"Saved diagnostic 0-1 grid ({self.res}px) -> {out_path}")
+        return {"FINISHED"}
+
+
 class BSUB_PT_panel(bpy.types.Panel):
     bl_label = "BlendingSubstances"
     bl_idname = "BSUB_PT_panel"
@@ -499,7 +587,12 @@ class BSUB_PT_panel(bpy.types.Panel):
         prev_box.prop(tree, "thumb_mode", text="Thumbs")
         if tree.thumb_mode != "OFF":
             prev_box.prop(tree, "thumb_size")
-        prev_box.prop(tree, "preview_tile_2x2")
+        row = prev_box.row(align=True)
+        row.prop(tree, "preview_tile_2x2", toggle=True)
+        row.prop(tree, "preview_grid_overlay", text="Grid 0-1", toggle=True)
+        if tree.preview_grid_overlay:
+            prev_box.prop(tree, "preview_grid_steps")
+        prev_box.operator("bsub.save_diagnostic_grid", text="Save 0-1 Grid PNG", icon="IMAGE_DATA")
 
         # Graph settings
         col = layout.column(align=True)
@@ -535,6 +628,10 @@ class BSUB_PT_panel(bpy.types.Panel):
         mat_box.label(text="Material & PBR Export", icon="MATERIAL")
         mat_box.prop(tree, "export_res", text="Resolution")
         row = mat_box.row(align=True)
+        row.prop(tree, "projection_mode", text="Proj")
+        if tree.projection_mode == "TRIPLANAR":
+            row.prop(tree, "triplanar_blend", text="Blend", slider=True)
+        row = mat_box.row(align=True)
         row.prop(tree, "contact_ao", text="Contact AO", slider=True)
         if tree.contact_ao > 0.001:
             row.prop(tree, "contact_ao_dist", text="Dist")
@@ -560,6 +657,7 @@ def draw_editor_header(self, context):
     row = layout.row(align=True)
     row.prop(tree, "thumb_mode", text="")
     row.prop(tree, "preview_tile_2x2", text="2x2", toggle=True, icon="GRID")
+    row.prop(tree, "preview_grid_overlay", text="0-1", toggle=True, icon="MESH_GRID")
 
     target, is_pinned = get_preview_target_node(tree)
     if is_pinned and target is not None:
@@ -584,5 +682,6 @@ CLASSES = (
     BSUB_OT_export_pbr,
     BSUB_OT_create_material,
     BSUB_OT_assign_material,
+    BSUB_OT_save_diagnostic_grid,
     BSUB_PT_panel,
 )

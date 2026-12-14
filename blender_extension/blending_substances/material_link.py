@@ -63,8 +63,11 @@ def _ensure_image(name: str, width: int, height: int, is_color: bool) -> tuple[b
         or img.size[0] != width
         or img.size[1] != height
     ):
-        if img is not None:
-            bpy.data.images.remove(img)
+        old_img = img
+        if old_img is not None:
+            # Rename old image first so the fresh buffer takes the exact canonical name,
+            # then user_remap so ALL spatial stacks & custom materials keep pointing at it!
+            old_img.name = f"__bsub_old_{name}"
         img = bpy.data.images.new(
             name=name,
             width=width,
@@ -72,6 +75,9 @@ def _ensure_image(name: str, width: int, height: int, is_color: bool) -> tuple[b
             alpha=True,
             float_buffer=True,
         )
+        if old_img is not None:
+            old_img.user_remap(img)
+            bpy.data.images.remove(old_img)
         recreated = True
 
     if is_color:
@@ -177,9 +183,19 @@ def ensure_linked_material(
 
     tex_coord = get_or_new("ShaderNodeTexCoord", "BSub_TexCoord", (-960, 0))
     mapping = get_or_new("ShaderNodeMapping", "BSub_Mapping", (-740, 0))
-    link_once(tex_coord.outputs["UV"], mapping.inputs["Vector"])
+    proj_mode = getattr(tree, "projection_mode", "UV")
+    is_triplanar = proj_mode == "TRIPLANAR"
+    if is_triplanar:
+        link_once(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+        tw = max(float(getattr(tree, "tile_w", 2.0)), 1e-4)
+        th = max(float(getattr(tree, "tile_h", 2.0)), 1e-4)
+        mapping.inputs["Scale"].default_value = (1.0 / tw, 1.0 / th, 1.0 / tw)
+    else:
+        link_once(tex_coord.outputs["UV"], mapping.inputs["Vector"])
+        mapping.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
 
     ext_mode = "REPEAT" if tree.wrap_mode != "none" else "EXTEND"
+    box_blend = float(getattr(tree, "triplanar_blend", 0.22))
 
     def make_tex(name: str, img: bpy.types.Image, y: float):
         n = get_or_new("ShaderNodeTexImage", name, (-460, y))
@@ -187,6 +203,11 @@ def ensure_linked_material(
             n.image = img
         if n.extension != ext_mode:
             n.extension = ext_mode
+        want_proj = "BOX" if is_triplanar else "FLAT"
+        if n.projection != want_proj:
+            n.projection = want_proj
+        if is_triplanar:
+            n.projection_blend = box_blend
         link_once(mapping.outputs["Vector"], n.inputs["Vector"])
         return n
 
@@ -268,11 +289,19 @@ def ensure_linked_material(
     link_once(rough_out, bsdf.inputs["Roughness"])
     link_once(n_metal.outputs["Color"], bsdf.inputs["Metallic"])
 
-    norm_map = get_or_new("ShaderNodeNormalMap", "BSub_NormalMap", (-100, -680))
-    norm_map.space = "TANGENT"
-    norm_map.inputs["Strength"].default_value = 1.0
-    link_once(n_normal.outputs["Color"], norm_map.inputs["Color"])
-    link_once(norm_map.outputs["Normal"], bsdf.inputs["Normal"])
+    if is_triplanar:
+        # Tangent-free physical height bump works cleanly in Cycles & EEVEE with zero UV maps
+        bump = get_or_new("ShaderNodeBump", "BSub_TriplanarBump", (-100, -680))
+        bump.inputs["Strength"].default_value = 0.85
+        bump.inputs["Distance"].default_value = max(float(tree.depth), 0.001)
+        link_once(n_height.outputs["Color"], bump.inputs["Height"])
+        link_once(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    else:
+        norm_map = get_or_new("ShaderNodeNormalMap", "BSub_NormalMap", (-100, -680))
+        norm_map.space = "TANGENT"
+        norm_map.inputs["Strength"].default_value = 1.0
+        link_once(n_normal.outputs["Color"], norm_map.inputs["Color"])
+        link_once(norm_map.outputs["Normal"], bsdf.inputs["Normal"])
 
     disp = get_or_new("ShaderNodeDisplacement", "BSub_Displacement", (220, -420))
     disp.inputs["Midlevel"].default_value = 0.5

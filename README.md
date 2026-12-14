@@ -8,6 +8,19 @@
 
 ---
 
+## UV-Free 3D Spatial Texturing (`.bsub3d`)
+
+![BlendingSubstances UV-Free 3D Spatial Texturing — Stylized Dungeon Battle Axe](docs/images/spatial_axe_showcase.jpg)
+
+> **Zero manual UVs, one 8-node `Principled BSDF`:** All 6 UV-less meshes (`Axe_Blade`, `Socket_Collar`, `Oak_Haft`, `Brass_Rings`, `Pommel_Cap`, `Pommel_Spikes`) in [`examples/spatial/fantasy_axe.blend`](examples/spatial/fantasy_axe.blend) (**~167 KB**) are textured from a single 9-layer [`.bsub3d`](examples/spatial/fantasy_axe.bsub3d) stack. The multi-threaded Rust spatial compiler auto-packs `BSub_AutoUV`, bakes mesh geometry (`WorldPos`, `WorldNormal`, dihedral **Curvature**, and BVH **AO**) once, and composites every layer into 4 live PBR textures (~55–80 ms live edits at `512px`, ~550 ms at `2048px`).
+
+* **Unified Neutral Layer Stack:** Mix any combination of **Fill** (`.bsub` graphs, existing Blender materials, or quick solid PBR colors with layer-level Blend Modes: `Normal`, `Multiply`, `Screen`, `Overlay`, `Soft Light`, `Add`, `Darken`, `Lighten`), **Adjust** (HSV + Roughness/Metallic shifts), and **3D Projected Decal** layers with per-layer visibility toggles and influence sliders.
+* **Mesh Scopes + Neutral 3D Volumes:** Filter layers by mesh name (or leave empty for all meshes), then shape regions spatially with reusable `BSub_Volumes` Empties (`Box`, `Sphere`, `Capsule`, `Cylinder`, `Plane`) using top-to-bottom **`+ Add` / `- Sub`** rules and per-layer inward **`Feather`** (`0.0 m` = razor-sharp). Volumes never distort texture scale and stay accurate even after `Ctrl+A → Apply Scale`.
+* **Smart Surface Masks & Decoupled Projections:** Stack `edge_wear`, `cavity`, `convexity`, `slope`, `height`, 3D `noise`, seamless triplanar `grunge`, and custom `tex` masks independently of selection. Project materials via real-world-meter **Triplanar**, seamless **360° Cylindrical**, or **UV** mapping.
+* **Live Workflow & Instant Export:** Dragging sliders or transforming Volume/Decal Empties triggers a smooth `0.5 s` retriggerable debounce rebuild in Rust, while **Export PBR PNGs** writes `BaseColor`, `Normal`, `Roughness`, `Metallic`, `AO`, and packed `ORM` maps directly from Rust in milliseconds. Includes a **`0–1` Diagnostic UV Grid** overlay and **Projector Guide PNG** export for exact trim-sheet & decal placement.
+
+---
+
 ## Material Gallery (`examples/*.bsub`)
 
 All 9 example materials below ship in [`examples/`](examples/) as compact, readable `.bsub` graphs (1–4 KB each) and render natively with Cycles Adaptive Subdivision displacement and PBR maps:
@@ -59,8 +72,9 @@ This builds `target/release/libbsub_engine.so` (or `.dll` / `.dylib`), which the
 
 > **Live updates:** After editing Python files, press **F3 → Reload Scripts**. After rebuilding Rust (`cargo build --release`), restart Blender once to reload the shared library.
 
-### 3. Try the Dungeon Showcase Scene
-Open [`examples/dungeon_showcase.blend`](examples/dungeon_showcase.blend) in Blender (Cycles GPU + Adaptive Subdivision). All 6 procedural materials auto-compile on load — switch any editor to **BlendingSubstances** to inspect or live-edit the stone walls, trim sheet, flagstones, door planks, forged iron, or tarnished gold!
+### 3. Try the Showcase Scenes
+* **Procedural Materials Scene:** Open [`examples/dungeon_showcase.blend`](examples/dungeon_showcase.blend) in Blender (Cycles GPU + Adaptive Subdivision). All 6 procedural materials auto-compile on load — switch any editor to **BlendingSubstances** to inspect or live-edit the stone walls, trim sheet, flagstones, door planks, forged iron, or tarnished gold.
+* **UV-Free 3D Spatial Texturing Scene:** Open [`examples/spatial/fantasy_axe.blend`](examples/spatial/fantasy_axe.blend) and press **N → BlendingSubstances** in the 3D Viewport. Toggle layers, adjust volume feathering, drag the neutral `BSub_Volumes` Empties (`blade_edge`, `grip_zone`, `rune_front`), switch resolution (`512` / `1024` / `2048`), or click **Export PBR PNGs** to save the compiled 2K texture set.
 
 ---
 
@@ -84,15 +98,16 @@ Open [`examples/dungeon_showcase.blend`](examples/dungeon_showcase.blend) in Ble
 Because `.bsub` is a concise, self-contained text language, LLMs can author and iterate on complex multi-layer procedural PBR materials directly — **without needing to calculate node positions or manually wire dozens of Blender shader sockets.**
 
 ### Companion Agent Skill (`skills/blending-substances/`)
-This repo includes a ready-to-use **Agent Skill** at [`skills/blending-substances/SKILL.md`](skills/blending-substances/SKILL.md) documenting the complete 37-node `.bsub` grammar, Blender MCP recipes, Cycles displacement/Contact AO setup, and PBR best practices.
+This repo includes a ready-to-use **Agent Skill** at [`skills/blending-substances/SKILL.md`](skills/blending-substances/SKILL.md) documenting the complete 37-node `.bsub` grammar, the `.bsub3d` UV-free spatial layering DSL, the `0–1` diagnostic grid & decal projector guide workflow, Blender MCP recipes, and PBR best practices.
 
 * Copy or symlink `skills/blending-substances/` into your agent's skills directory (works with **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **Gemini CLI**, etc.), or point your agent directly at `skills/blending-substances/SKILL.md`.
 
-### Two AI Workflows
-1. **Blender MCP 1-Line Apply:**
+### AI Workflows
+1. **Blender MCP 1-Line Apply (`.bsub` & `.bsub3d`):**
    ```python
    import bpy
 
+   # Apply a 2D procedural PBR graph (.bsub)
    bpy.ops.bsub.apply_dsl(
        dsl="bsub gold res=1024 tile=1,1 depth=0.01\n...",
        tree_name="gold",
@@ -100,8 +115,11 @@ This repo includes a ready-to-use **Agent Skill** at [`skills/blending-substance
        create_material=True,
        assign_to_selected=True,
    )
-   # Or load directly from a .bsub file:
-   # bpy.ops.bsub.apply_dsl(filepath="<path-to-repo>/examples/tarnished_gold.bsub", assign_to_selected=True)
+
+   # Apply a UV-free 3D spatial layer stack (.bsub3d) across UV-less meshes
+   bpy.ops.bsub.apply_spatial_dsl(
+       filepath="<path-to-repo>/examples/spatial/fantasy_axe.bsub3d",
+   )
    ```
 2. **Collaborative Live File Hot-Reload:** Keep **Hot Reload** toggled on in the **DSL Source** panel. Ask your AI assistant to tweak your `.bsub` file on disk (e.g., *"make the mortar tighter and add rusty iron nails"*); BlendingSubstances reloads the edit automatically, preserves your existing canvas layout, and updates the 3D viewport in milliseconds.
 

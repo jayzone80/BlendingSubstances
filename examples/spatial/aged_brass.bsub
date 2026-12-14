@@ -1,0 +1,34 @@
+bsub aged_brass res=512 tile=0.14,0.14 depth=0.0026 wrap=xy normal=gl seed=802
+
+# Ornate dwarven antique bronze-gold with recessed dark tarnish & gleaming rubbed peaks
+hammer_cells = voronoi scale=14,14 jitter=0.82 mode=f1 seed=802
+hammer_soft  = levels hammer_cells in=0.12..0.88 out=0.36..0.74 gamma=0.92
+micro_grain  = fbm scale=30,30 oct=4 lac=2 gain=0.55 seed=812
+smudges      = grunge smudges scale=3 balance=0.50 contrast=0.42 detail=0.55 seed=822
+scratches    = grunge scratches scale=6 balance=0.36 contrast=0.62 detail=0.35 seed=832
+tarnish_raw  = grunge dirt scale=4 balance=0.34 contrast=0.54 detail=0.50 seed=842
+
+h_base = blend hammer_soft micro_grain mode=overlay str=0.18
+height = blend h_base scratches mode=sub str=0.06
+
+curv       = curvature height rad=2.0 str=1.20
+ao         = hbao height rad=0.04 str=1.10 dirs=8
+ao_inv     = invert ao
+rubbed     = hist_scan curv pos=0.38 contrast=0.70
+tarnish_ao = blend tarnish_raw ao_inv mode=screen str=0.52
+tarnish    = hist_scan tarnish_ao pos=0.46 contrast=0.64
+
+# Antique dwarven brass/bronze-gold (rich warm gold without neon yellow)
+brass_base = grad_map smudges #6a4d1e@0.0 #96702b@0.45 #bb913d@0.80 #d8b25a@1.0
+brass_scr  = blend brass_base #e8cb78 mode=copy str=0.38 mask=scratches
+brass_rub  = blend brass_scr #dfc06a mode=copy str=0.28 mask=rubbed
+albedo     = blend brass_rub #2e220e mode=copy str=0.60 mask=tarnish
+
+metal_base = mix 0.90 0.98 by=scratches
+metal      = blend metal_base 0.56 mode=copy str=0.72 mask=tarnish
+
+rough_base = levels smudges in=0.12..0.88 out=0.24..0.42 gamma=1.0
+rough_scr  = blend rough_base 0.14 mode=copy str=0.55 mask=scratches
+rough      = blend rough_scr 0.60 mode=copy str=0.68 mask=tarnish
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao

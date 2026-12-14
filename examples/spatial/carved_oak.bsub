@@ -1,0 +1,28 @@
+bsub carved_oak res=512 tile=0.12,0.22 depth=0.0042 wrap=xy normal=gl seed=903
+
+# Stylized hand-carved dark oak grain (vertical flow for seamless 360-deg cylindrical haft wrap)
+grain_warp  = fbm scale=3,2 oct=3 lac=2 gain=0.55 seed=913
+fibers_raw  = fbm scale=20,3 oct=5 lac=2.1 gain=0.56 seed=903
+fibers_w    = warp fibers_raw by=grain_warp str=0.065
+ridges_raw  = fbm scale=8,2 oct=4 lac=2 gain=0.52 seed=923
+ridges_w    = warp ridges_raw by=grain_warp str=0.045
+
+# Combine bold carved grain channels with fine fibrous streaks
+grain_mix = blend ridges_w fibers_w mode=overlay str=0.48
+height    = levels grain_mix in=0.18..0.84 out=0.10..0.92 gamma=0.92
+
+curv       = curvature height rad=2.4 str=1.30
+ao         = hbao height rad=0.05 str=1.20 dirs=8
+grain_high = hist_scan curv pos=0.40 contrast=0.72
+
+# Rich dark stylized oak palette (deep umber crevices -> warm chestnut/walnut wood ridges)
+oak_base = grad_map height #24140a@0.0 #3e2313@0.32 #5c361d@0.68 #7a4b29@0.92 #915c34@1.0
+oak_hi   = blend oak_base #9e6a3e mode=copy str=0.28 mask=grain_high
+albedo   = blend oak_hi #1b0e07 mode=multiply str=0.42 mask=ao
+
+# Satin oiled wood roughness (smoother on worn ridges, matte in carved grain crevices)
+rough_base = levels height in=0.10..0.90 out=0.72..0.42 gamma=1.0
+smudge     = grunge smudges scale=3 balance=0.50 contrast=0.42 detail=0.45 seed=933
+rough      = blend rough_base smudge mode=overlay str=0.16
+
+out albedo=albedo height=height rough=rough metal=0 ao=ao

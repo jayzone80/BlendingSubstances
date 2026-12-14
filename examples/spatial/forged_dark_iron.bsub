@@ -1,0 +1,28 @@
+bsub forged_dark_iron res=512 tile=0.20,0.20 depth=0.0032 wrap=xy normal=gl seed=701
+
+# Hand-forged dark gunmetal battle-steel with fine hammered texture & subtle battle scratches
+hammer_vor   = voronoi scale=14,14 jitter=0.86 mode=f1 seed=701
+hammer_dents = levels hammer_vor in=0.12..0.88 out=0.38..0.72 gamma=0.92
+forge_grain  = fbm scale=28,28 oct=4 lac=2 gain=0.55 seed=711
+smudges      = grunge smudges scale=3 balance=0.50 contrast=0.32 detail=0.50 seed=721
+scratches    = grunge scratches scale=6 balance=0.32 contrast=0.62 detail=0.35 seed=731
+
+h_base = blend hammer_dents forge_grain mode=overlay str=0.22
+height = blend h_base scratches mode=sub str=0.07
+
+curv       = curvature height rad=2.0 str=1.15
+ao         = hbao height rad=0.035 str=1.05 dirs=8
+edge_shine = hist_scan curv pos=0.38 contrast=0.68
+
+# Cohesive dark forged gunmetal iron (clean contrast so gold rune & honed edge pop!)
+iron_base = grad_map smudges #1b1f25@0.0 #262b33@0.48 #343a45@0.85 #424956@1.0
+iron_edge = blend iron_base #586270 mode=copy str=0.28 mask=edge_shine
+albedo    = blend iron_edge #7d8796 mode=copy str=0.40 mask=scratches
+
+metal = mix 0.88 0.96 by=scratches
+
+rough_base = levels smudges in=0.12..0.88 out=0.32..0.46 gamma=1.0
+rough_var  = blend rough_base forge_grain mode=overlay str=0.14
+rough      = blend rough_var 0.18 mode=copy str=0.55 mask=scratches
+
+out albedo=albedo height=height rough=rough metal=metal ao=ao

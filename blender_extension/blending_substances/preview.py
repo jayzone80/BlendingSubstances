@@ -16,8 +16,8 @@ from .bridge import get_session
 # GPU texture cache: (tree_name, channel) -> (merkle_hash, thumb_px, GPUTexture)
 _GPU_THUMB_CACHE: dict[tuple[str, str], tuple[int, int, gpu.types.GPUTexture]] = {}
 
-# Last uploaded 2D Image Editor state: tree_name -> (channel, merkle_hash, size, tile_2x2)
-_LAST_2D_STATE: dict[str, tuple[str, int, int, bool]] = {}
+# Last uploaded 2D Image Editor state: tree_name -> (channel, merkle_hash, size, tile_2x2, grid_overlay, grid_steps)
+_LAST_2D_STATE: dict[str, tuple[str, int, int, bool, bool, int]] = {}
 
 # Reusable GPU shaders & unit-quad batches (zero per-frame allocations!)
 _IMG_SHADER = None
@@ -157,7 +157,9 @@ def sync_2d_preview(tree: bpy.types.NodeTree, force: bool = False) -> bool:
 
     size = int(getattr(tree, "preview_res", "512"))
     tile_2x2 = bool(getattr(tree, "preview_tile_2x2", False))
-    state = (channel, ch_hash, size, tile_2x2)
+    grid_overlay = bool(getattr(tree, "preview_grid_overlay", False))
+    grid_steps = int(getattr(tree, "preview_grid_steps", 10))
+    state = (channel, ch_hash, size, tile_2x2, grid_overlay, grid_steps)
     if not force and _LAST_2D_STATE.get(tree.name) == state:
         return False
 
@@ -169,6 +171,8 @@ def sync_2d_preview(tree: bpy.types.NodeTree, force: bool = False) -> bool:
             encode_srgb_color=True,
             tile_2x2=tile_2x2,
         )
+        if grid_overlay:
+            engine.overlay_uv_grid_rgba_f32(rgba, size, size, major_steps=grid_steps, bottom_up=True)
     except Exception:
         return False
 
@@ -413,6 +417,32 @@ def _on_load_post(_dummy=None) -> None:
             mark_hot_reload_synced(tree.name, fp, src)
         except Exception as exc:
             tree.last_error = f"Auto-hydrate: {exc}"
+
+    # Auto-hydrate saved .bsub3d spatial materials (fast Rust compile on cold .blend load)
+    try:
+        from pathlib import Path
+        from .spatial_dsl import parse_spatial_dsl
+        from .spatial_nodes import compile_spatial_stack
+        from .spatial_ops import _load_ui_from_spec, _snapshot_empty_transforms
+
+        first_spec = None
+        first_mat = ""
+        for mat in list(bpy.data.materials):
+            if "bsub3d_dsl" not in mat:
+                continue
+            spec = parse_spatial_dsl(mat["bsub3d_dsl"])
+            if first_spec is None:
+                first_spec, first_mat = spec, mat.name
+            fp = mat.get("bsub3d_filepath")
+            sdirs = [Path(fp).parent] if fp else []
+            compile_spatial_stack(spec, search_dirs=sdirs, preserve_existing_empties=True, assign_to_meshes=False)
+        if first_spec is not None and getattr(bpy.context, "scene", None) is not None:
+            _load_ui_from_spec(bpy.context, first_spec, mat_name=first_mat)
+            _snapshot_empty_transforms()
+    except Exception:
+        import traceback
+
+        traceback.print_exc()
 
 
 @persistent

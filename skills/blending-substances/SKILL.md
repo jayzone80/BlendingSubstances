@@ -193,3 +193,100 @@ out albedo=<buf|#hex> height=<buf|scalar> rough=<buf|scalar> metal=<buf|scalar> 
    - Keep per-band masks strictly non-overlapping and mask each band's tile `id` buffer before combining so colors never bleed across bands.
 5. **Quick CLI Validation (outside Blender):**
    - `./target/release/bsub path/to/mat.bsub --res 512 -o /tmp/preview` prints exact compile time and `seam_a / seam_n / seam_h` ratios (`< 1.5x` confirms seamless tiling!).
+
+---
+
+## 5. UV-Free 3D Spatial Texturing (`.bsub3d`)
+
+Use `.bsub3d` when texturing multi-part 3D props or assemblies **without manual UV unwrapping**. One `.bsub3d` compiles in multi-threaded Rust into **one 8-node `Principled BSDF`** material backed by an automatic `BSub_AutoUV` atlas + Rust-baked `WorldPos`, `WorldNormal`, dihedral `Curvature`, and BVH `AO`.
+
+### Quick Blender MCP Apply
+```python
+import bpy
+
+# Apply from file (or pass `dsl="..."` inline):
+bpy.ops.bsub.apply_spatial_dsl(
+    filepath="/path/to/fantasy_axe.bsub3d",
+)
+
+# Export BaseColor, Normal, Roughness, Metallic, AO, and packed ORM PNGs directly from Rust:
+bpy.ops.bsub.export_spatial_pbr_pngs(directory="/path/to/out")
+```
+
+### `.bsub3d` Grammar & Clean 4-Slot Layers
+```bsub3d
+bsub3d my_prop meshes=[Head,Haft,Trim] res=1024 contact_ao=0.30 contact_ao_dist=0.14
+
+# Neutral reusable 3D volumes (created as wireframe Empties in `BSub_Volumes`)
+volume edge_zone box loc=(0,0,0.15) rot=(0,0,0) size=(0.10,0.08,0.28) feather=0.002
+volume grip_zone box loc=(0,0,-0.14) rot=(0,0,0) size=(0.08,0.08,0.17) feather=0.002
+
+# Layer 1 is the base (no separate `base` block needed)
+layer forged_iron {
+  fill forged_dark_iron.bsub proj=triplanar scale=1.0 bump=0.65
+}
+
+# Fill with solid PBR color + layer-level blend mode + Mesh & Volume Selection
+layer honed_edge {
+  fill #8b95a4:r=0.22:m=0.95 proj=triplanar mode=normal
+  influence 0.80
+  select {
+    meshes [Head]
+    + edge_zone feather=0.012
+  }
+}
+
+# Seamless 360-degree cylindrical projection (decoupled from volume scale!)
+layer leather_grip {
+  fill wrapped_leather.bsub proj=cylindrical axis=z proj_vol=grip_zone scale=1.15 bump=0.88
+  select {
+    meshes [Haft]
+    + grip_zone feather=0.0018
+  }
+}
+
+# 3D Projected Decal (rect=(u0,v0,u1,v1) supports trim/decal sheets!)
+layer emblem {
+  decal rune.png rect=(0,0,1,1) loc=(0,-0.02,0.15) rot=(90,0,0) size=(0.09,0.09,0.04) angle_cutoff=65 rough=0.22 metal=0.85 wear=0.04 alpha_mode=alpha
+  select { meshes [Head] }
+}
+
+# Neutral Adjust layer (HSV + roughness/metallic shift) + Surface Mask
+layer edge_wear {
+  adjust h=0.50 s=0.78 v=1.62 rough_add=-0.14
+  influence 0.52
+  mask {
+    edge_wear contrast=2.1 bias=0.04 weight=1.0
+    * grunge scratches style=scratches scale=5 tile=0.24 balance=0.58 contrast=0.45 detail=0.45 seed=404 out=0.55..1.0
+  }
+}
+
+# Cavity grime (Rust BVH cavity + triplanar grunge dirt)
+layer grime {
+  fill #110e0b:r=0.88:m=0.0 proj=triplanar mode=normal
+  influence 0.55
+  mask {
+    cavity contrast=1.75 bias=0.02 weight=1.0
+    + grunge dirt style=dirt scale=4 tile=0.30 balance=0.42 contrast=0.50 detail=0.50 seed=707 weight=0.20
+  }
+}
+```
+
+### Key `.bsub3d` Rules
+- **Layer Content Types:**
+  - `fill <ref>` — `.bsub` path, any Blender material name in the file, or `#rrggbb:r=0.5:m=0.0`. Supports `mode=normal|multiply|screen|overlay|soft_light|add|darken|lighten`, `proj=triplanar|cylindrical|uv`, `axis=x|y|z`, `proj_vol=<vol>`, `scale`, `blend`, `bump`, `height_blend`, `height_offset`.
+  - `adjust h=0.5 s=1.0 v=1.0 rough_add=0 rough_mul=1 metal_add=0`
+  - `decal <img_or_bsub> rect=(u0,v0,u1,v1) loc=(...) rot=(...) size=(...) angle_cutoff=55 rough=-1 metal=-1 height=0 wear=0 alpha_mode=auto|alpha|height|luma|inv_luma`
+- **Selection (`WHERE`):** `meshes [...]` (empty = all meshes) + top-to-bottom volume stack (`+ vol` / `- vol`, per-layer `feather=` strictly inward from the wireframe, `0.0` = hard edge). If any `+` volume exists, the volume mask starts at `0` (empty); if all are `-`, it starts at `1` (full mesh scope).
+- **Mask (`HOW`):** Combined independently as `Selection × Mask × Influence`. Supports `edge_wear`, `cavity`, `convexity`, `slope`, `height`, `noise`, `grunge <dirt|smudges|scratches|water_stains|streaks>`, and `tex <src>`. Each term supports `op` (`+`/`-`/`*`), `weight=0..1`, `out=lo..hi`, `invert=1`.
+- **Mute a layer:** `enabled 0` inside any `layer { ... }` block.
+
+### Diagnostic `0–1` UV Grid & Orthographic Decal Projector Guide
+- **Read exact `(u0,v0,u1,v1)` sub-rectangles** from any trim sheet or decal sheet:
+  ```python
+  bpy.ops.bsub.save_diagnostic_grid(filepath="/tmp/sheet_grid.png", image_name="my_sheet.png", major_steps=10)
+  ```
+- **Render a 1:1 orthographic guide PNG** of any decal projector Empty (`BSubDecal_*`) so an external 2D painter or image model can paint a pixel-aligned overlay:
+  ```python
+  bpy.ops.bsub.export_projector_guide(empty_name="BSubDecal_my_prop_emblem", filepath="/tmp/guide.png", draw_grid=True)
+  ```

@@ -1,0 +1,72 @@
+bsub3d fantasy_axe meshes=[Axe_Blade,Socket_Collar,Oak_Haft,Brass_Rings,Pommel_Cap,Pommel_Spikes] res=2048 contact_ao=0.36 contact_ao_dist=0.14
+
+volume blade_edge box loc=(-0.1886,0.01263,-0.004009) rot=(0.9515,-53.25,-8.742) size=(0.09,0.08,0.29) feather=0.012
+volume grip_zone box loc=(0.161,-0.03732,0.08864) rot=(1.36,-65.25,-9.215) size=(0.082,0.082,0.172) feather=0.002
+volume haft_axis cylinder loc=(0.03326,-0.02,0.1481) rot=(1.36,-65.25,-9.215) size=(0.09,0.09,0.62) feather=0.002
+
+layer forged_iron {
+  fill forged_dark_iron.bsub proj=triplanar
+}
+
+layer honed_edge {
+  fill #8b95a4:r=0.22:m=0.95 proj=triplanar
+  influence 0.78
+  select {
+    meshes [Axe_Blade]
+    + blade_edge feather=0.012
+  }
+}
+
+layer aged_brass {
+  fill aged_brass.bsub proj=triplanar bump=0.62
+  select {
+    meshes [Socket_Collar,Brass_Rings,Pommel_Cap]
+  }
+}
+
+layer carved_oak {
+  fill carved_oak.bsub proj=cylindrical axis=z proj_vol=haft_axis scale=1.15 bump=0.72
+  select {
+    meshes [Oak_Haft]
+  }
+}
+
+layer leather_grip {
+  fill wrapped_leather.bsub proj=cylindrical axis=z proj_vol=grip_zone scale=1.15 bump=0.88
+  select {
+    meshes [Oak_Haft]
+    + grip_zone feather=0.0018
+  }
+}
+
+layer rune_front {
+  decal dwarven_rune_decal.png rect=(0,0,1,1) loc=(-0.1542,-0.00547,0.1111) rot=(93.74,-81.24,-11.68) size=(0.096,0.096,0.044) angle_cutoff=65 empty=BSubDecal_fantasy_axe_rune_front rough=0.2 metal=0.82 height=0.0014 wear=0.02 wear_scale=28 alpha_mode=alpha
+  select {
+    meshes [Axe_Blade]
+  }
+}
+
+layer rune_back {
+  decal dwarven_rune_decal.png rect=(0,0,1,1) loc=(-0.1509,0.0183,0.1114) rot=(-89.13,-49.25,-8.641) size=(0.096,0.096,0.044) angle_cutoff=65 empty=BSubDecal_fantasy_axe_rune_back rough=0.2 metal=0.82 height=0.0014 wear=0.02 wear_scale=28 alpha_mode=alpha
+  select {
+    meshes [Axe_Blade]
+  }
+}
+
+layer edge_wear {
+  adjust h=0.5 s=0.78 v=1.62 rough_add=-0.14
+  influence 0.52
+  mask {
+    edge_wear radius=0.003 contrast=2.1 bias=0.04
+    * grunge scratches scale=5 tile=0.24 balance=0.58 contrast=0.45 detail=0.45 seed=404 out=0.55..1
+  }
+}
+
+layer cavity_grime {
+  fill #110e0b:r=0.88:m=0.0 proj=triplanar
+  influence 0.58
+  mask {
+    cavity dist=0.04 contrast=1.75 bias=0.02
+    + grunge dirt scale=4 tile=0.32 balance=0.42 contrast=0.48 detail=0.5 seed=707 weight=0.18
+  }
+}

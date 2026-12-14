@@ -1,0 +1,44 @@
+bsub wrapped_leather res=512 tile=0.11,0.11 depth=0.0052 wrap=xy normal=gl seed=955
+
+# Exact-periodic Pythagorean (4, 3, 5) diagonal criss-cross leather straps (100% seamless!)
+# 5 * cos(36.8699 deg) = 4.0, 5 * sin(36.8699 deg) = 3.0 -> zero wrap seams!
+strap_a_ramp = gradient angle=36.8699 freq=5 radial=0 wave=0
+strap_b_ramp = gradient angle=-36.8699 freq=5 radial=0 wave=0
+
+# Shape each sawtooth ramp into a plump bevelled leather strap with crisp overlap seam
+strap_a_body = levels strap_a_ramp in=0.08..0.88 out=0.20..0.96 gamma=0.55
+strap_a_lip  = levels strap_a_ramp in=0.88..0.98 out=0.96..0.05 gamma=1.40
+strap_a      = blend strap_a_body strap_a_lip mode=min str=1.0
+
+strap_b_body = levels strap_b_ramp in=0.08..0.88 out=0.20..0.96 gamma=0.55
+strap_b_lip  = levels strap_b_ramp in=0.88..0.98 out=0.96..0.05 gamma=1.40
+strap_b      = blend strap_b_body strap_b_lip mode=min str=1.0
+
+# Subtle organic hand-wrapped irregularity
+hand_warp  = fbm scale=4,4 oct=3 lac=2 gain=0.5 seed=955
+bands_raw  = blend strap_a strap_b mode=max str=1.0
+bands_warp = warp bands_raw by=hand_warp str=0.014
+bands_soft = blur bands_warp rad=1.1
+
+# Fine leather pebble grain + worn handling smudges
+pebble      = voronoi scale=42,42 jitter=0.92 mode=f1 seed=965
+pebble_soft = levels pebble in=0.15..0.85 out=0.35..0.65 gamma=1.0
+wear_noise  = grunge smudges scale=4 balance=0.52 contrast=0.48 detail=0.55 seed=975
+
+h_detail = blend bands_soft pebble_soft mode=overlay str=0.18
+height   = levels h_detail in=0.06..0.95 out=0.08..0.96 gamma=0.95
+
+curv     = curvature height rad=2.2 str=1.35
+ao       = hbao height rad=0.055 str=1.35 dirs=8
+crown_hi = hist_scan curv pos=0.38 contrast=0.74
+
+# Warm dark oiled saddle-brown leather with lighter rubbed strap crowns & deep creases
+leather_base = grad_map wear_noise #2c160b@0.0 #472413@0.48 #62341c@0.82 #784224@1.0
+leather_hi   = blend leather_base #945632 mode=copy str=0.38 mask=crown_hi
+albedo       = blend leather_hi #160a05 mode=multiply str=0.58 mask=ao
+
+# Tactile leather roughness: glossy oiled strap crowns (0.40), matte dry creases (0.84)
+rough_base = levels height in=0.10..0.90 out=0.84..0.42 gamma=1.0
+rough      = blend rough_base wear_noise mode=overlay str=0.18
+
+out albedo=albedo height=height rough=rough metal=0 ao=ao

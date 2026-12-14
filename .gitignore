@@ -8,6 +8,7 @@
 out/
 *.png
 !docs/*.png
+!examples/spatial/*.png
 blender_extension/blending_substances/lib/*.so
 blender_extension/blending_substances/lib/*.dll
 blender_extension/blending_substances/lib/*.dylib

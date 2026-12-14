@@ -246,6 +246,25 @@ class BSubNodeTree(bpy.types.NodeTree):
         soft_max=2.5,
         update=_on_tree_prop_update,
     )
+    projection_mode: EnumProperty(
+        name="Projection",
+        description="How the compiled material maps onto 3D geometry",
+        items=[
+            ("UV", "UV Map", "Standard UV coordinates with tangent-space normal map"),
+            ("TRIPLANAR", "Triplanar (UV-Free)", "Metric object-space box projection with tangent-free height bump (zero UVs required)"),
+        ],
+        default="UV",
+        update=_on_tree_prop_update,
+    )
+    triplanar_blend: FloatProperty(
+        name="Box Blend",
+        description="Triplanar box projection blend softness across face transitions",
+        default=0.22,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+        update=_on_tree_prop_update,
+    )
     linked_material: PointerProperty(
         name="Target Material",
         type=bpy.types.Material,
@@ -288,6 +307,20 @@ class BSubNodeTree(bpy.types.NodeTree):
         name="Tile 2x2",
         description="Tile BSub_Preview 2x2 in the Image Editor to inspect seams",
         default=False,
+        update=_on_preview_prop_update,
+    )
+    preview_grid_overlay: BoolProperty(
+        name="UV Grid 0-1",
+        description="Overlay a 0.0-1.0 diagnostic UV coordinate grid & ruler on BSub_Preview",
+        default=False,
+        update=_on_preview_prop_update,
+    )
+    preview_grid_steps: IntProperty(
+        name="Grid Divisions",
+        description="Number of major grid divisions across 0..1 (e.g. 10 = every 0.1)",
+        default=10,
+        min=2,
+        max=20,
         update=_on_preview_prop_update,
     )
 

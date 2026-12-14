@@ -1,9 +1,12 @@
 pub mod buffer;
 pub mod cache;
+pub mod diag_grid;
 pub mod dsl;
 pub mod ops;
 pub mod pbr;
 pub mod png;
+pub mod spatial;
+pub mod spatial_mesh;
 
 use std::ffi::{CStr, CString};
 use std::fmt::Write as _;
@@ -15,9 +18,11 @@ use std::path::Path;
 use crate::buffer::format_hex_linear;
 use crate::cache::{EvalStats, GraphSession};
 use crate::dsl::{format_dsl, parse_dsl, GraphSpec, Op, ValRef};
+use crate::spatial::{MaterialTile, SpatialEngine};
 
 pub struct BSubSession {
     session: GraphSession,
+    spatial: SpatialEngine,
     last_error: CString,
 }
 
@@ -658,6 +663,7 @@ unsafe fn cstr_to_str<'a>(ptr: *const c_char) -> Result<&'a str, String> {
 pub extern "C" fn bsub_session_new() -> *mut BSubSession {
     let sess = Box::new(BSubSession {
         session: GraphSession::new(),
+        spatial: SpatialEngine::new(),
         last_error: CString::new("").unwrap(),
     });
     Box::into_raw(sess)
@@ -949,6 +955,385 @@ pub unsafe extern "C" fn bsub_free_string(s: *mut c_char) {
     }
 }
 
+/// Draw a diagnostic 0..1 UV coordinate grid and edge ruler badges onto an RGBA f32 buffer in-place.
+#[no_mangle]
+pub unsafe extern "C" fn bsub_overlay_uv_grid_rgba_f32(
+    rgba_buf: *mut f32,
+    width: u32,
+    height: u32,
+    major_steps: u32,
+    bottom_up: c_int,
+) -> c_int {
+    if rgba_buf.is_null() || width < 16 || height < 16 {
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let w = width as usize;
+        let h = height as usize;
+        let slice = std::slice::from_raw_parts_mut(rgba_buf, w * h * 4);
+        diag_grid::overlay_uv_grid_rgba_f32(slice, w, h, major_steps as usize, bottom_up != 0)
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        _ => -1,
+    }
+}
+
+/// Encode an RGBA f32 buffer (0..1 sRGB display values) as an 8-bit RGB PNG file.
+#[no_mangle]
+pub unsafe extern "C" fn bsub_write_rgba_f32_png(
+    filepath_utf8: *const c_char,
+    rgba_buf: *const f32,
+    width: u32,
+    height: u32,
+    bottom_up: c_int,
+) -> c_int {
+    if filepath_utf8.is_null() || rgba_buf.is_null() || width == 0 || height == 0 {
+        return -1;
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let path = cstr_to_str(filepath_utf8)?;
+        let w = width as usize;
+        let h = height as usize;
+        let src = std::slice::from_raw_parts(rgba_buf, w * h * 4);
+        let mut rgb = vec![0u8; w * h * 3];
+        let flip = bottom_up != 0;
+        for sy in 0..h {
+            let src_y = if flip { h - 1 - sy } else { sy };
+            for sx in 0..w {
+                let si = (src_y * w + sx) * 4;
+                let di = (sy * w + sx) * 3;
+                rgb[di] = (src[si].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                rgb[di + 1] = (src[si + 1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                rgb[di + 2] = (src[si + 2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        }
+        let png_bytes = png::encode_rgb(width, height, &rgb);
+        let p = Path::new(path);
+        if let Some(parent) = p.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+            }
+        }
+        fs::write(p, png_bytes).map_err(|e| format!("write png: {e}"))?;
+        Ok(())
+    }));
+    match res {
+        Ok(Ok(())) => 0,
+        _ => -1,
+    }
+}
+
+// ---------- Spatial 3D Compositor FFI ----------
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_has_mesh_bake(
+    sess: *mut BSubSession,
+    mesh_hash: u64,
+    res: u32,
+) -> c_int {
+    if sess.is_null() {
+        return 0;
+    }
+    let s = &*sess;
+    if s.spatial.has_mesh_bake(mesh_hash, res as usize) {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_upload_mesh(
+    sess: *mut BSubSession,
+    verts: *const f32,
+    normals: *const f32,
+    uvs: *const f32,
+    orig_uvs: *const f32,
+    mesh_ids: *const u32,
+    tri_count: usize,
+    has_orig_uv: c_int,
+    res: u32,
+    mesh_hash: u64,
+    ao_rays: u32,
+    out_ms: *mut f64,
+) -> c_int {
+    if sess.is_null() || verts.is_null() || normals.is_null() || uvs.is_null() || mesh_ids.is_null()
+    {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let v_sl = std::slice::from_raw_parts(verts, tri_count * 9);
+        let n_sl = std::slice::from_raw_parts(normals, tri_count * 9);
+        let u_sl = std::slice::from_raw_parts(uvs, tri_count * 6);
+        let ou_sl = if has_orig_uv != 0 && !orig_uvs.is_null() {
+            std::slice::from_raw_parts(orig_uvs, tri_count * 6)
+        } else {
+            &[]
+        };
+        let m_sl = std::slice::from_raw_parts(mesh_ids, tri_count);
+        let ms = s.spatial.upload_and_bake_mesh(
+            v_sl,
+            n_sl,
+            u_sl,
+            ou_sl,
+            m_sl,
+            res as usize,
+            mesh_hash,
+            ao_rays as usize,
+        )?;
+        if !out_ms.is_null() {
+            *out_ms = ms;
+        }
+        Ok::<(), String>(())
+    }));
+    match r {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            s.set_error(&e);
+            -1
+        }
+        Err(_) => {
+            s.set_error("internal panic in bsub_spatial_upload_mesh");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_has_tile(
+    sess: *mut BSubSession,
+    key: *const c_char,
+) -> c_int {
+    if sess.is_null() || key.is_null() {
+        return 0;
+    }
+    let s = &*sess;
+    match cstr_to_str(key) {
+        Ok(k) if s.spatial.has_tile(k) => 1,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_register_last_pbr(
+    sess: *mut BSubSession,
+    key: *const c_char,
+    tile_w: f32,
+    tile_h: f32,
+) -> c_int {
+    if sess.is_null() {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let k = cstr_to_str(key)?;
+        let pbr = s
+            .session
+            .last_pbr()
+            .ok_or_else(|| "no evaluated PBR output in session".to_string())?;
+        let tile = MaterialTile::from_pbr_output(pbr, tile_w, tile_h);
+        s.spatial.register_tile(k.to_string(), tile);
+        Ok::<(), String>(())
+    }));
+    match r {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            s.set_error(&e);
+            -1
+        }
+        Err(_) => {
+            s.set_error("internal panic in bsub_spatial_register_last_pbr");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_register_tile_raw(
+    sess: *mut BSubSession,
+    key: *const c_char,
+    w: u32,
+    h: u32,
+    tile_w: f32,
+    tile_h: f32,
+    albedo_rgba: *const f32,
+    albedo_is_srgb: c_int,
+    rough_f: *const f32,
+    metal_f: *const f32,
+    normal_rgb: *const f32,
+    height_f: *const f32,
+    default_rough: f32,
+    default_metal: f32,
+    flip_y: c_int,
+) -> c_int {
+    if sess.is_null() || albedo_rgba.is_null() {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let k = cstr_to_str(key)?;
+        let n = (w as usize) * (h as usize);
+        let alb = std::slice::from_raw_parts(albedo_rgba, n * 4);
+        let r_opt = if rough_f.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(rough_f, n))
+        };
+        let m_opt = if metal_f.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(metal_f, n))
+        };
+        let n_opt = if normal_rgb.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(normal_rgb, n * 3))
+        };
+        let h_opt = if height_f.is_null() {
+            None
+        } else {
+            Some(std::slice::from_raw_parts(height_f, n))
+        };
+        let tile = MaterialTile::from_raw_maps(
+            w as usize,
+            h as usize,
+            tile_w,
+            tile_h,
+            alb,
+            albedo_is_srgb != 0,
+            r_opt,
+            m_opt,
+            n_opt,
+            h_opt,
+            default_rough,
+            default_metal,
+            flip_y != 0,
+        )?;
+        s.spatial.register_tile(k.to_string(), tile);
+        Ok::<(), String>(())
+    }));
+    match r {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            s.set_error(&e);
+            -1
+        }
+        Err(_) => {
+            s.set_error("internal panic in bsub_spatial_register_tile_raw");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_compile(
+    sess: *mut BSubSession,
+    mesh_hash: u64,
+    res: u32,
+    program_str: *const c_char,
+    out_ms: *mut f64,
+) -> c_int {
+    if sess.is_null() {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let prog = cstr_to_str(program_str)?;
+        let ms = s.spatial.compile_stack(mesh_hash, res as usize, prog)?;
+        if !out_ms.is_null() {
+            *out_ms = ms;
+        }
+        Ok::<(), String>(())
+    }));
+    match r {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            s.set_error(&e);
+            -1
+        }
+        Err(_) => {
+            s.set_error("internal panic in bsub_spatial_compile");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_copy_output_rgba(
+    sess: *mut BSubSession,
+    channel: u32,
+    out_rgba: *mut f32,
+    out_len: usize,
+) -> c_int {
+    if sess.is_null() || out_rgba.is_null() {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let Some(out) = s.spatial.last_output.as_ref() else {
+        s.set_error("no spatial output compiled yet");
+        return -1;
+    };
+    let src = match channel {
+        0 => &out.albedo_srgb_rgba,
+        1 => &out.rough_rgba,
+        2 => &out.metal_rgba,
+        3 => &out.normal_rgba,
+        4 => &out.ao_rgba,
+        _ => {
+            s.set_error("invalid spatial output channel index");
+            return -1;
+        }
+    };
+    if out_len < src.len() {
+        s.set_error("output buffer too small");
+        return -1;
+    }
+    let dst = std::slice::from_raw_parts_mut(out_rgba, src.len());
+    dst.copy_from_slice(src);
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bsub_spatial_export_pngs(
+    sess: *mut BSubSession,
+    out_dir: *const c_char,
+    prefix: *const c_char,
+) -> c_int {
+    if sess.is_null() {
+        return -1;
+    }
+    let s = &mut *sess;
+    s.clear_error();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let dir = cstr_to_str(out_dir)?;
+        let pfx = cstr_to_str(prefix)?;
+        let out = s
+            .spatial
+            .last_output
+            .as_ref()
+            .ok_or_else(|| "no spatial output compiled yet".to_string())?;
+        out.export_pngs(Path::new(dir), pfx)
+    }));
+    match r {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => {
+            s.set_error(&e);
+            -1
+        }
+        Err(_) => {
+            s.set_error("internal panic in bsub_spatial_export_pngs");
+            -1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1123,5 +1508,22 @@ out albedo=col_hsl height=vw rough=g1 metal=g2 ao=dist
         assert!(json.contains("\"op\":\"bevel\""));
         assert!(json.contains("\"op\":\"vector_warp\""));
         assert!(json.contains("\"op\":\"hsl\""));
+    }
+
+    #[test]
+    fn diagnostic_uv_grid_overlay_draws_lines_and_badges() {
+        let w = 256usize;
+        let h = 256usize;
+        let mut rgba = vec![0.2f32; w * h * 4];
+        for i in (3..rgba.len()).step_by(4) {
+            rgba[i] = 1.0;
+        }
+        diag_grid::overlay_uv_grid_rgba_f32(&mut rgba, w, h, 10, true).expect("overlay grid");
+        // Center pixel (0.5, 0.5) should have golden 0.5 crosshair highlight
+        let mid_x = (0.5 * (w - 1) as f32).round() as usize;
+        let mid_sy = (0.5 * (h - 1) as f32).round() as usize;
+        let mid_by = h - 1 - mid_sy;
+        let idx = (mid_by * w + mid_x) * 4;
+        assert!(rgba[idx] > 0.7, "expected bright center highlight, got {}", rgba[idx]);
     }
 }
